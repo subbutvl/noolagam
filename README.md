@@ -26,6 +26,10 @@ utilities for heavy one-off jobs such as cover thumbnails.
 | Badges: DRM (EPUB, AZW3), legacy Tamil font PDF, image-only PDF, unreadable file | Done |
 | Starter categories (Tamil, Comics, Audiobooks) and subjects as tags | Done |
 | Covers made after each scan by the bundled utility, shown in the grid | Done |
+| Categories and tags in the sidebar; folder-name to category rules | Done |
+| Filters: format, language, read status, rating, badges, available/offline/missing | Done |
+| List view (title, author, series, format, size, added, badges) | Done |
+| Quick rescan when a library drive is plugged in (can be turned off) | Done |
 | Readers, groups, duplicates, linking, backup | Later phases |
 
 ## Requirements (Windows)
@@ -91,6 +95,7 @@ src-tauri/               Rust core
   src/names.rs           Filename guesses, natural sort, globbing
   src/metadata.rs        EPUB, AZW3 and audio tag readers
   src/catalog.rs         Applies metadata: people, tags, categories, badges, search index
+  src/drives.rs          Watches for drives plugged in or removed
   src/extract.rs         Runs the utility after a scan and stores covers and PDF results
   src/commands.rs        Commands the UI calls
 utilities/               Python command-line tools the app starts on demand

@@ -1,28 +1,46 @@
-import type { Summary, View } from "../lib/api";
+import { useState } from "react";
+import type { CategoryCount, Summary, View } from "../lib/api";
 import { nf } from "../lib/api";
+import { isTamil } from "./Cover";
 
-export type Screen = { kind: "library"; view: View } | { kind: "settings" };
+export type Screen =
+  | { kind: "library"; view: View; category?: { id: number; name: string; kind: "category" | "tag" } }
+  | { kind: "settings" };
 
 type Props = { screen: Screen; summary: Summary | null; onNavigate: (s: Screen) => void };
 
+const TAGS_SHOWN = 8;
+
 export function Sidebar({ screen, summary, onNavigate }: Props) {
-  const item = (label: string, target: Screen, count?: number) => {
-    const active =
-      screen.kind === target.kind && (target.kind !== "library" || (screen.kind === "library" && screen.view === target.view));
-    return (
-      <button
-        key={label}
-        type="button"
-        className="nav-item"
-        aria-current={active ? "page" : undefined}
-        onClick={() => onNavigate(target)}
-      >
-        <span>{label}</span>
-        {count !== undefined && <span className="nav-count">{nf.format(count)}</span>}
-      </button>
-    );
+  const [allTags, setAllTags] = useState(false);
+  const isActive = (target: Screen) => {
+    if (screen.kind !== target.kind) return false;
+    if (screen.kind === "settings" || target.kind === "settings") return true;
+    return screen.view === target.view && screen.category?.id === target.category?.id;
   };
+  const item = (label: string, target: Screen, count?: number) => (
+    <button
+      key={`${label}-${target.kind === "library" ? target.category?.id ?? target.view : "settings"}`}
+      type="button"
+      className="nav-item"
+      aria-current={isActive(target) ? "page" : undefined}
+      onClick={() => onNavigate(target)}
+    >
+      <span className="nav-label" lang={isTamil(label) ? "ta" : undefined}>
+        {label}
+      </span>
+      {count !== undefined && <span className="nav-count">{nf.format(count)}</span>}
+    </button>
+  );
+  const catItem = (c: CategoryCount) =>
+    item(c.kind === "tag" ? `#${c.name}` : c.name, { kind: "library", view: "all", category: c }, c.count);
+
   const s = summary;
+  const categories = s?.categories.filter((c) => c.kind === "category") ?? [];
+  // Most used tags first.
+  const tags = (s?.categories.filter((c) => c.kind === "tag") ?? []).sort((a, b) => b.count - a.count);
+  const shownTags = allTags ? tags : tags.slice(0, TAGS_SHOWN);
+
   return (
     <nav className="sidebar" aria-label="Library">
       <div className="brand">
@@ -33,19 +51,40 @@ export function Sidebar({ screen, summary, onNavigate }: Props) {
         </div>
       </div>
 
-      <div className="nav-section">
-        <div className="nav-title">Library</div>
-        {item("All books", { kind: "library", view: "all" }, s?.total)}
-        {item("Continue reading", { kind: "library", view: "reading" })}
-        {item("Ebooks", { kind: "library", view: "ebook" }, s?.ebooks)}
-        {item("Comics", { kind: "library", view: "comic" }, s?.comics)}
-        {item("Audiobooks", { kind: "library", view: "audiobook" }, s?.audiobooks)}
-      </div>
+      <div className="nav-scroll">
+        <div className="nav-section">
+          <div className="nav-title">Library</div>
+          {item("All books", { kind: "library", view: "all" }, s?.total)}
+          {item("Continue reading", { kind: "library", view: "reading" })}
+          {item("Ebooks", { kind: "library", view: "ebook" }, s?.ebooks)}
+          {item("Comics", { kind: "library", view: "comic" }, s?.comics)}
+          {item("Audiobooks", { kind: "library", view: "audiobook" }, s?.audiobooks)}
+        </div>
 
-      <div className="nav-section">
-        <div className="nav-title">Tools</div>
-        {item("Missing", { kind: "library", view: "missing" }, s?.missing)}
-        {item("Settings", { kind: "settings" })}
+        {categories.length > 0 && (
+          <div className="nav-section">
+            <div className="nav-title">Categories</div>
+            {categories.map(catItem)}
+          </div>
+        )}
+
+        {tags.length > 0 && (
+          <div className="nav-section">
+            <div className="nav-title">Tags</div>
+            {shownTags.map(catItem)}
+            {tags.length > TAGS_SHOWN && (
+              <button type="button" className="nav-item nav-more" onClick={() => setAllTags((v) => !v)}>
+                {allTags ? "Fewer tags" : `All ${nf.format(tags.length)} tags`}
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="nav-section">
+          <div className="nav-title">Tools</div>
+          {item("Missing", { kind: "library", view: "missing" }, s?.missing)}
+          {item("Settings", { kind: "settings" })}
+        </div>
       </div>
 
       {s && s.roots.length > 0 && (

@@ -20,9 +20,40 @@ export type Summary = {
   missing: number;
   errors: number;
   roots: RootInfo[];
+  categories: CategoryCount[];
   dataDir: string;
   schemaVersion: number;
 };
+
+export type CategoryCount = { id: number; name: string; kind: "category" | "tag"; count: number };
+
+export type Filters = {
+  formats: string[];
+  language: "" | "ta" | "en" | "other";
+  readStatus: string[];
+  minRating: number | null;
+  badges: string[];
+  availability: "" | "available" | "offline" | "missing";
+  offlineRoots: number[];
+};
+
+export const NO_FILTERS: Filters = {
+  formats: [],
+  language: "",
+  readStatus: [],
+  minRating: null,
+  badges: [],
+  availability: "",
+  offlineRoots: [],
+};
+
+/** How many filter groups are set, for the Filters button. */
+export const activeFilterCount = (f: Filters) =>
+  [f.formats.length > 0, !!f.language, f.readStatus.length > 0, f.minRating != null, f.badges.length > 0, !!f.availability].filter(
+    Boolean,
+  ).length;
+
+export type FolderRule = { id: number; folderName: string; category: string };
 
 export type View = "all" | "ebook" | "comic" | "audiobook" | "reading" | "missing";
 export type Sort = "title" | "author" | "series" | "added" | "opened" | "size";
@@ -43,6 +74,19 @@ export type ItemRow = {
   cover: string | null;
   series: string | null;
   seriesIndex: number | null;
+  size: number;
+  addedAt: number;
+  rating: number | null;
+};
+
+export type ListQuery = {
+  search: string;
+  sort: Sort;
+  view: View;
+  categoryId: number | null;
+  filters: Filters;
+  offset: number;
+  limit: number;
 };
 
 export type Page = { total: number; offset: number; items: ItemRow[] };
@@ -101,8 +145,7 @@ export const api = {
   startScan: (rootIds: number[] = []) => invoke<boolean>("start_scan", { rootIds }),
   cancelScan: () => invoke<void>("cancel_scan"),
   scanRunning: () => invoke<boolean>("scan_running"),
-  listItems: (query: { search: string; sort: Sort; view: View; offset: number; limit: number }) =>
-    invoke<Page>("list_items", { query }),
+  listItems: (query: ListQuery) => invoke<Page>("list_items", { query }),
   getItem: (id: number) => invoke<ItemDetail>("get_item", { id }),
   revealFile: (fileId: number) => invoke<void>("reveal_file", { fileId }),
   getSettings: () => invoke<Record<string, string>>("get_settings"),
@@ -110,7 +153,13 @@ export const api = {
   listExcludes: () => invoke<[number, number | null, string][]>("list_excludes"),
   addExclude: (pattern: string) => invoke<void>("add_exclude", { pattern }),
   removeExclude: (id: number) => invoke<void>("remove_exclude", { id }),
+  listFolderRules: () => invoke<FolderRule[]>("list_folder_rules"),
+  addFolderRule: (folderName: string, category: string) => invoke<number>("add_folder_rule", { folderName, category }),
+  removeFolderRule: (id: number) => invoke<void>("remove_folder_rule", { id }),
 };
+
+export const onScanStarted = (cb: () => void): Promise<UnlistenFn> => listen("scan-started", () => cb());
+export const onDrivesChanged = (cb: () => void): Promise<UnlistenFn> => listen("drives-changed", () => cb());
 
 export const onScanProgress = (cb: (p: ScanProgress) => void): Promise<UnlistenFn> =>
   listen<ScanProgress>("scan-progress", (e) => cb(e.payload));

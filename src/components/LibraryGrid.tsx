@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { api, coverUrl, seriesLabel, type ItemRow, type Sort, type View } from "../lib/api";
-import { Cover } from "./Cover";
+import { api, coverUrl, formatBytes, seriesLabel, type Filters, type ItemRow, type Sort, type View } from "../lib/api";
+import { BADGE_LABEL, Cover, isTamil } from "./Cover";
+import type { Layout } from "./TopBar";
 
 const PAGE = 240;
 
@@ -9,6 +10,9 @@ type Props = {
   search: string;
   sort: Sort;
   view: View;
+  categoryId: number | null;
+  filters: Filters;
+  layout: Layout;
   /** Bumped by the parent to reload, for example while a scan adds books. */
   refreshKey: number;
   offlineRoots: Set<number>;
@@ -22,7 +26,7 @@ type Props = {
  * Virtualised cover grid. Only rows on screen are drawn, and rows are fetched
  * from SQLite a page at a time, so a 50,000-book library stays light.
  */
-export function LibraryGrid({ search, sort, view, refreshKey, offlineRoots, dataDir, selectedId, onSelect, onTotal }: Props) {
+export function LibraryGrid({ search, sort, view, categoryId, filters, layout, refreshKey, offlineRoots, dataDir, selectedId, onSelect, onTotal }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   const [total, setTotal] = useState(0);
@@ -43,9 +47,13 @@ export function LibraryGrid({ search, sort, view, refreshKey, offlineRoots, data
   const css = getComputedStyle(document.documentElement);
   const tile = parseInt(css.getPropertyValue("--tile")) || 140;
   const gap = parseInt(css.getPropertyValue("--tile-gap")) || 16;
-  const cols = Math.max(1, Math.floor((width + gap) / (tile + gap)));
+  const isList = layout === "list";
+  const cols = isList ? 1 : Math.max(1, Math.floor((width + gap) / (tile + gap)));
   const tileW = (width - gap * (cols - 1)) / cols;
-  const rowH = tileW * 1.5 + 64;
+  const rowH = isList ? 40 : tileW * 1.5 + 64;
+  const rowGap = isList ? 0 : gap;
+  // Filters as a string, so a new object with the same values doesn't reload.
+  const filterKey = JSON.stringify(filters);
   const rowCount = Math.ceil(total / cols);
 
   const loadPage = useCallback(
@@ -53,7 +61,7 @@ export function LibraryGrid({ search, sort, view, refreshKey, offlineRoots, data
       if (loading.current.has(page)) return;
       loading.current.add(page);
       api
-        .listItems({ search, sort, view, offset: page * PAGE, limit: PAGE })
+        .listItems({ search, sort, view, categoryId, filters: JSON.parse(filterKey), offset: page * PAGE, limit: PAGE })
         .then((res) => {
           if (gen !== generation.current) return;
           setTotal(res.total);
@@ -63,7 +71,7 @@ export function LibraryGrid({ search, sort, view, refreshKey, offlineRoots, data
         .catch((e) => console.error(e))
         .finally(() => loading.current.delete(page));
     },
-    [search, sort, view, onTotal],
+    [search, sort, view, categoryId, filterKey, onTotal],
   );
 
   // New query: start over from the first page.
@@ -73,7 +81,7 @@ export function LibraryGrid({ search, sort, view, refreshKey, offlineRoots, data
     setPages(new Map());
     scrollRef.current?.scrollTo({ top: 0 });
     loadPage(0, generation.current);
-  }, [search, sort, view, loadPage]);
+  }, [search, sort, view, categoryId, filterKey, loadPage]);
 
   // Refresh (scan progress): reload the pages in view, keep the scroll position.
   const firstRun = useRef(true);
@@ -92,10 +100,10 @@ export function LibraryGrid({ search, sort, view, refreshKey, offlineRoots, data
   const virtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowH + gap,
+    estimateSize: () => rowH + rowGap,
     overscan: 3,
   });
-  useEffect(() => virtualizer.measure(), [rowH, gap, virtualizer]);
+  useEffect(() => virtualizer.measure(), [rowH, rowGap, virtualizer]);
 
   const rows = virtualizer.getVirtualItems();
   useEffect(() => {
@@ -108,6 +116,63 @@ export function LibraryGrid({ search, sort, view, refreshKey, offlineRoots, data
   }, [rows, cols, total, pages, loadPage]);
 
   const itemAt = (i: number): ItemRow | undefined => pages.get(Math.floor(i / PAGE))?.[i % PAGE];
+
+  const isOffline = (item: ItemRow) => item.rootId != null && offlineRoots.has(item.rootId);
+
+  if (isList) {
+    return (
+      <div className={`grid-scroll list-scroll`} ref={scrollRef} role="grid" aria-label="Books" aria-rowcount={total + 1}>
+        <div className="list-row list-head" role="row">
+          <span role="columnheader">Title</span>
+          <span role="columnheader">Author</span>
+          <span role="columnheader">Series</span>
+          <span role="columnheader">Format</span>
+          <span role="columnheader" className="num">Size</span>
+          <span role="columnheader">Added</span>
+          <span role="columnheader">Notes</span>
+        </div>
+        <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+          {rows.map((row) => {
+            const item = itemAt(row.index);
+            if (!item) {
+              return <div key={row.key} className="list-row skeleton" role="row" aria-busy="true" style={{ top: row.start }} />;
+            }
+            const badges = item.badges.split(",").filter(Boolean);
+            return (
+              <button
+                key={row.key}
+                type="button"
+                role="row"
+                className={`list-row${item.status === "missing" ? " missing" : ""}`}
+                aria-selected={item.id === selectedId}
+                style={{ top: row.start }}
+                onClick={() => onSelect(item.id)}
+              >
+                <span role="gridcell" className="list-title" lang={isTamil(item.title) ? "ta" : undefined} title={item.title}>
+                  {item.title}
+                </span>
+                <span role="gridcell" className="list-dim">{item.authors || "—"}</span>
+                <span role="gridcell" className="list-dim">{seriesLabel(item.series, item.seriesIndex) ?? ""}</span>
+                <span role="gridcell">
+                  <span className="badge flat">{item.format.toUpperCase()}</span>
+                  {item.kind === "audiobook" && item.tracks > 1 ? <span className="list-dim"> · {item.tracks} tracks</span> : null}
+                </span>
+                <span role="gridcell" className="list-dim num">{formatBytes(item.size)}</span>
+                <span role="gridcell" className="list-dim">{dateFmt.format(new Date(item.addedAt * 1000))}</span>
+                <span role="gridcell" className="list-badges">
+                  {badges.map((b) => (
+                    <span key={b} className={`badge flat ${BADGE_LABEL[b]?.[1] ?? ""}`}>{BADGE_LABEL[b]?.[0] ?? b}</span>
+                  ))}
+                  {item.status === "missing" && <span className="badge flat danger">Missing</span>}
+                  {isOffline(item) && item.status !== "missing" && <span className="badge flat warn">Offline</span>}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="grid-scroll" ref={scrollRef} role="grid" aria-label="Books" aria-rowcount={rowCount}>
@@ -142,7 +207,7 @@ export function LibraryGrid({ search, sort, view, refreshKey, offlineRoots, data
                   <Cover
                     item={item}
                     src={coverUrl(dataDir, item.cover)}
-                    offline={item.rootId != null && offlineRoots.has(item.rootId)}
+                    offline={isOffline(item)}
                   />
                   <div className="tile-title">{item.title}</div>
                   <div className="tile-sub">
@@ -157,6 +222,8 @@ export function LibraryGrid({ search, sort, view, refreshKey, offlineRoots, data
     </div>
   );
 }
+
+const dateFmt = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
 function kindLabel(item: ItemRow): string {
   switch (item.kind) {

@@ -101,20 +101,7 @@ pub fn set_badge(conn: &Connection, item_id: i64, badge: &str, on: bool) -> Resu
 }
 
 fn add_category(conn: &Connection, item_id: i64, name: &str, kind: &str) -> Result<()> {
-    let id: Option<i64> = conn
-        .query_row(
-            "SELECT id FROM categories WHERE name = ?1 COLLATE NOCASE AND kind = ?2",
-            params![name, kind],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let id = match id {
-        Some(id) => id,
-        None => {
-            conn.execute("INSERT INTO categories (name, kind) VALUES (?1, ?2)", params![name, kind])?;
-            conn.last_insert_rowid()
-        }
-    };
+    let id = category_id(conn, name, kind)?;
     conn.execute(
         "INSERT OR IGNORE INTO item_categories (item_id, category_id) VALUES (?1, ?2)",
         params![item_id, id],
@@ -138,7 +125,58 @@ fn assign_starter_categories(conn: &Connection, item_id: i64, kind: &str, rel_pa
         "magazine_issue" => add_category(conn, item_id, "Magazines", "category")?,
         _ => {}
     }
+    // Folder rules from Settings, e.g. a "Novels" folder anywhere in the path.
+    let mut stmt = conn.prepare(
+        "SELECT c.name FROM folder_category_rules r JOIN categories c ON c.id = r.category_id
+         WHERE instr(char(92) || lower(?1), char(92) || lower(r.folder_name) || char(92)) > 0",
+    )?;
+    let names = stmt
+        .query_map([rel_path.replace('/', "\\")], |r| r.get::<_, String>(0))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for name in names {
+        add_category(conn, item_id, &name, "category")?;
+    }
     Ok(())
+}
+
+/// Find or create a category or tag by name (case-insensitive).
+pub fn category_id(conn: &Connection, name: &str, kind: &str) -> Result<i64> {
+    let id: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM categories WHERE name = ?1 COLLATE NOCASE AND kind = ?2",
+            params![name, kind],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match id {
+        Some(id) => id,
+        None => {
+            conn.execute("INSERT INTO categories (name, kind) VALUES (?1, ?2)", params![name, kind])?;
+            conn.last_insert_rowid()
+        }
+    })
+}
+
+/// Apply one folder rule to books already in the library. Books whose
+/// categories were edited by hand are left alone. Returns how many changed.
+pub fn apply_folder_rule(conn: &Connection, folder: &str, category_id: i64) -> Result<usize> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT x.item_id FROM item_files x JOIN files f ON f.id = x.file_id
+         WHERE instr(char(92) || lower(f.rel_path), char(92) || lower(?1) || char(92)) > 0
+           AND x.item_id NOT IN (SELECT item_id FROM edited_fields WHERE field = 'categories')
+           AND x.item_id NOT IN (SELECT item_id FROM item_categories WHERE category_id = ?2)",
+    )?;
+    let ids = stmt
+        .query_map(params![folder, category_id], |r| r.get::<_, i64>(0))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for id in &ids {
+        conn.execute(
+            "INSERT OR IGNORE INTO item_categories (item_id, category_id) VALUES (?1, ?2)",
+            params![id, category_id],
+        )?;
+        reindex(conn, *id)?;
+    }
+    Ok(ids.len())
 }
 
 /// Tamil by language tag, Tamil script in the title, or "tamil" in the folder path.
