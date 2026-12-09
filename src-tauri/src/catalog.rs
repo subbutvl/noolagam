@@ -62,8 +62,10 @@ pub fn apply_meta(conn: &Connection, item_id: i64, kind: &str, m: &Meta, rel_pat
             [item_id],
         )?;
     }
-    for s in &m.subjects {
-        add_category(conn, item_id, s, "tag")?;
+    if !keep("tags") {
+        for s in &m.subjects {
+            add_category(conn, item_id, s, "tag")?;
+        }
     }
     assign_starter_categories(conn, item_id, kind, rel_path)?;
     reindex(conn, item_id)?;

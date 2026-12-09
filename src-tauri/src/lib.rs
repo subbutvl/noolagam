@@ -10,6 +10,7 @@ mod dupes;
 mod error;
 mod extract;
 mod backup;
+mod edit;
 mod groups;
 mod reports;
 mod links;
@@ -87,6 +88,9 @@ pub fn run() {
             reports::get_report,
             reports::clear_sessions,
             reports::save_csv,
+            edit::save_item_edit,
+            edit::get_edited_fields,
+            edit::revert_item_edits,
             links::links_for_item,
             links::link_items,
             links::unlink_items,
