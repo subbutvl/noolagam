@@ -1,0 +1,12 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+*.log
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+utilities/**/build/
+utilities/**/dist/
+*.spec

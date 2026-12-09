@@ -1,0 +1,181 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { api, nf, onScanFinished, onScanProgress, type ScanProgress, type Sort, type Summary } from "./lib/api";
+import { useAppearance } from "./lib/appearance";
+import { Sidebar, type Screen } from "./components/Sidebar";
+import { TopBar } from "./components/TopBar";
+import { ScanBanner } from "./components/ScanBanner";
+import { LibraryGrid } from "./components/LibraryGrid";
+import { DetailPanel } from "./components/DetailPanel";
+import { SettingsView } from "./components/SettingsView";
+
+const VIEW_TITLES: Record<string, string> = {
+  all: "All books",
+  reading: "Continue reading",
+  ebook: "Ebooks",
+  comic: "Comics",
+  audiobook: "Audiobooks",
+  missing: "Missing",
+};
+
+export default function App() {
+  const [appearance, setAppearance] = useAppearance();
+  const [screen, setScreen] = useState<Screen>({ kind: "library", view: "all" });
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<Sort>("title");
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [progress, setProgress] = useState<ScanProgress | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [total, setTotal] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadSummary = useCallback(() => {
+    api.summary().then(setSummary).catch((e) => setError(String(e)));
+  }, []);
+
+  // Debounce typing so search runs at most every 120 ms.
+  useEffect(() => {
+    const t = setTimeout(() => setSearch(searchInput.trim()), 120);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  // Scan events. While reading, refresh the grid and counts every 1.5 s.
+  const lastRefresh = useRef(0);
+  useEffect(() => {
+    loadSummary();
+    api.scanRunning().then(setScanning).catch(() => {});
+    const subs = [
+      onScanProgress((p) => {
+        setProgress(p);
+        const now = Date.now();
+        if (now - lastRefresh.current > 1500 && p.phase === "reading") {
+          lastRefresh.current = now;
+          setRefreshKey((k) => k + 1);
+          loadSummary();
+        }
+      }),
+      onScanFinished((err) => {
+        setScanning(false);
+        if (err) setError(err);
+        setRefreshKey((k) => k + 1);
+        loadSummary();
+      }),
+    ];
+    return () => {
+      subs.forEach((s) => s.then((un) => un()));
+    };
+  }, [loadSummary]);
+
+  const startScan = useCallback(async (rootIds: number[] = []) => {
+    setError(null);
+    try {
+      const started = await api.startScan(rootIds);
+      if (started) setScanning(true);
+    } catch (e) {
+      setError(String(e));
+    }
+  }, []);
+
+  const addFirstFolder = async () => {
+    const picked = await open({ directory: true, multiple: false, title: "Choose your books folder" });
+    if (typeof picked !== "string") return;
+    try {
+      const root = await api.addRoot(picked);
+      loadSummary();
+      startScan([root.id]);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const offlineRoots = useMemo(
+    () => new Set((summary?.roots ?? []).filter((r) => !r.online).map((r) => r.id)),
+    [summary],
+  );
+  const onTotal = useCallback((n: number) => setTotal(n), []);
+  const noRoots = summary !== null && summary.roots.length === 0;
+
+  return (
+    <div className="app">
+      <Sidebar
+        screen={screen}
+        summary={summary}
+        onNavigate={(s) => {
+          setScreen(s);
+          setSelectedId(null);
+        }}
+      />
+      <div className="main">
+        {screen.kind === "library" && (
+          <TopBar
+            search={searchInput}
+            onSearch={setSearchInput}
+            sort={sort}
+            onSort={setSort}
+            scanning={scanning}
+            onRescan={() => startScan()}
+          />
+        )}
+        <ScanBanner progress={progress} scanning={scanning} onCancel={() => api.cancelScan()} />
+        {error && (
+          <div className="banner warn" role="alert">
+            <span>{error}</span>
+            <button type="button" className="btn btn-ghost btn-sm" style={{ color: "inherit", marginLeft: "auto" }} onClick={() => setError(null)}>
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <div className="content">
+          {screen.kind === "settings" ? (
+            <SettingsView
+              summary={summary}
+              appearance={appearance}
+              onAppearance={setAppearance}
+              onChanged={() => {
+                loadSummary();
+                setRefreshKey((k) => k + 1);
+              }}
+              scanning={scanning}
+              onScan={startScan}
+            />
+          ) : noRoots ? (
+            <div className="empty">
+              <h1>Welcome to Noolagam</h1>
+              <p>
+                Add the folder or drive where your books live. Noolagam reads EPUB, PDF, AZW3, CBZ, CBR, MP3, M4B and
+                M4A files and leaves them exactly where they are.
+              </p>
+              <button type="button" className="btn btn-primary" onClick={addFirstFolder}>
+                Add a library folder…
+              </button>
+            </div>
+          ) : (
+            <>
+              <section className="library" aria-label={VIEW_TITLES[screen.view]}>
+                <div className="library-head">
+                  <h1>{VIEW_TITLES[screen.view]}</h1>
+                  <span className="count">{nf.format(total)} items</span>
+                </div>
+                <LibraryGrid
+                  search={search}
+                  sort={sort}
+                  view={screen.view}
+                  refreshKey={refreshKey}
+                  offlineRoots={offlineRoots}
+                  selectedId={selectedId}
+                  onSelect={setSelectedId}
+                  onTotal={onTotal}
+                />
+              </section>
+              {selectedId !== null && <DetailPanel itemId={selectedId} onClose={() => setSelectedId(null)} />}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

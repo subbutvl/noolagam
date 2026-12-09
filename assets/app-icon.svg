@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect width="1024" height="1024" rx="224" fill="#0E6B67"/>
+  <!-- Open book -->
+  <path d="M512 300c-70-48-170-68-276-60v460c106-8 206 12 276 60z" fill="#F6F5F2"/>
+  <path d="M512 300c70-48 170-68 276-60v460c-106-8-206 12-276 60z" fill="#E3F1EF"/>
+  <path d="M512 300v460" stroke="#0B4F4C" stroke-width="16" stroke-linecap="round"/>
+  <path d="M300 360c60-4 120 6 168 30M300 440c60-4 120 6 168 30M300 520c60-4 120 6 168 30M556 390c48-24 108-34 168-30M556 470c48-24 108-34 168-30M556 550c48-24 108-34 168-30" stroke="#6FC2B8" stroke-width="18" stroke-linecap="round" fill="none"/>
+</svg>
