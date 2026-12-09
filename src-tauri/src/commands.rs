@@ -350,7 +350,7 @@ pub struct Filters {
 }
 
 const FORMATS: &[&str] = &["epub", "pdf", "azw3", "mobi", "cbz", "cbr", "mp3", "m4a", "m4b"];
-const BADGES: &[&str] = &["drm", "legacy_tamil", "image_only", "error", "duplicate"];
+const BADGES: &[&str] = &["drm", "legacy_tamil", "image_only", "error", "duplicate", "adapted"];
 const READ: &[&str] = &["unread", "reading", "finished"];
 // COALESCE so a book with no language is "not Tamil" rather than NULL.
 const TAMIL_SQL: &str = "(COALESCE(i.language, '') IN ('ta', 'tam') OR COALESCE(i.language, '') LIKE 'ta-%'
@@ -392,14 +392,18 @@ fn filter_clauses(f: &Filters, wheres: &mut Vec<String>) {
     let badges: Vec<String> = pick(&f.badges, BADGES)
         .iter()
         .map(|b| {
-            if b == "duplicate" {
+            // pick() returns quoted SQL literals.
+            let b = b.trim_matches('\'');
+            if b == "adapted" {
+                "EXISTS (SELECT 1 FROM adaptations a WHERE a.item_id = i.id)".to_string()
+            } else if b == "duplicate" {
                 // Not stored as a badge: any file of the book in an open duplicate set.
                 "EXISTS (SELECT 1 FROM duplicate_members dm JOIN duplicate_sets ds ON ds.id = dm.set_id
                          WHERE dm.item_id = i.id AND ds.status = 'open'
                            AND (dm.decision IS NULL OR dm.decision <> 'not_duplicate'))"
                     .to_string()
             } else {
-                format!("(',' || i.badges || ',') LIKE '%,{},%'", b.trim_matches('\''))
+                format!("(',' || i.badges || ',') LIKE '%,{b},%'")
             }
         })
         .collect();
@@ -574,7 +578,8 @@ pub fn list_page(conn: &Connection, query: &ListQuery) -> Result<Page> {
                 (SELECT min(p.sort_name) FROM item_people ip JOIN people p ON p.id = ip.person_id
                  WHERE ip.item_id = i.id AND ip.role = 'author') AS author_sort,
                 f.format, f.status, f.root_id, f.sample_hash,
-                i.read_status, i.language, i.badges,
+                i.read_status, i.language,
+                i.badges || CASE WHEN EXISTS (SELECT 1 FROM adaptations a WHERE a.item_id = i.id) THEN ',adapted' ELSE '' END,
                 (SELECT count(*) FROM item_files WHERE item_id = i.id) AS tracks,
                 (SELECT COALESCE(sum(ff.size), 0) FROM item_files x JOIN files ff ON ff.id = x.file_id
                  WHERE x.item_id = i.id) AS size,
@@ -952,6 +957,9 @@ mod filter_tests {
         assert_eq!(ids(&c, Filters { read_status: vec!["unread".into(), "reading".into()], ..Default::default() }), vec![1, 3]);
         assert_eq!(ids(&c, Filters { min_rating: Some(4), ..Default::default() }), vec![1]);
         assert_eq!(ids(&c, Filters { badges: vec!["image_only".into()], ..Default::default() }), vec![3]);
+        c.execute("INSERT INTO adaptations (item_id, title, type, created_at) VALUES (2, 'Film', 'movie', 0)", []).unwrap();
+        assert_eq!(ids(&c, Filters { badges: vec!["adapted".into()], ..Default::default() }), vec![2]);
+        assert_eq!(ids(&c, Filters { badges: vec!["duplicate".into()], ..Default::default() }), Vec::<i64>::new());
         // Values not on the list are ignored, never put into the SQL.
         assert_eq!(ids(&c, Filters { badges: vec!["x' OR 1=1 --".into()], ..Default::default() }), vec![1, 2, 3]);
         let offline = vec![2];

@@ -10,6 +10,7 @@ const BADGES: [string, string][] = [
   ["image_only", "Image only"],
   ["error", "Error"],
   ["duplicate", "Duplicate"],
+  ["adapted", "Adapted to screen"],
 ];
 const READ: [string, string][] = [
   ["unread", "Unread"],
