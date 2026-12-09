@@ -9,7 +9,7 @@ type BackupInfo = { path: string; size: number; manifest: Manifest };
 
 const when = (secs: number) => new Date(secs * 1000).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
 const mb = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
-const REASON: Record<string, string> = { scan: "Before a scan", restore: "Before a restore", manual: "Made by you" };
+const REASON: Record<string, string> = { scan: "Before a scan", restore: "Before a restore", purge: "Before removing missing books", manual: "Made by you" };
 const stamp = () => {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");

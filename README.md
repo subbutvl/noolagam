@@ -43,6 +43,7 @@ utilities for heavy one-off jobs such as cover thumbnails.
 | Local backup, restore and automatic backups | Done |
 | Reading and listening reports, CSV export | Done |
 | Edit details (kept across rescans, revert to file) | Done |
+| Remove missing books, Locate file | Done |
 | Google Drive backup | Later |
 | Readers, groups, duplicates, linking, backup | Later phases |
 
