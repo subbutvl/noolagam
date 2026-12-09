@@ -22,6 +22,7 @@ export type Summary = {
   series: number;
   magazines: number;
   suggestions: number;
+  duplicates: number;
   roots: RootInfo[];
   categories: CategoryCount[];
   dataDir: string;

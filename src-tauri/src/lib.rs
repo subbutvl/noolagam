@@ -5,6 +5,7 @@ mod chapters;
 mod commands;
 mod db;
 mod drives;
+mod dupes;
 mod error;
 mod extract;
 mod groups;
@@ -75,6 +76,11 @@ pub fn run() {
             tray::set_now_playing,
             notes::list_notes,
             groups::list_groups,
+            dupes::find_duplicates,
+            dupes::list_duplicates,
+            dupes::decide_duplicate,
+            dupes::resolve_duplicate_set,
+            dupes::recycle_duplicate,
             groups::get_group,
             groups::suggest_groups,
             groups::accept_groups,
