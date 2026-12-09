@@ -315,7 +315,9 @@ mod tests {
         let mut s = String::new();
         z.by_name("data.json").unwrap().read_to_string(&mut s).unwrap();
         let v: Value = serde_json::from_str(&s).unwrap();
-        assert_eq!(v["items"]["rows"][0][2], json!("Kept"));
+        let cols = v["items"]["columns"].as_array().unwrap();
+        let ti = cols.iter().position(|c| c == "title").unwrap();
+        assert_eq!(v["items"]["rows"][0][ti], json!("Kept"));
 
         // Change things, then restore: the change goes and a safety backup appears.
         conn.execute("UPDATE items SET title = 'Changed', rating = NULL", []).unwrap();
