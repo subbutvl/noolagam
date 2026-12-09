@@ -9,6 +9,7 @@ mod drives;
 mod dupes;
 mod error;
 mod extract;
+mod backup;
 mod groups;
 mod links;
 mod metadata;
@@ -78,6 +79,10 @@ pub fn run() {
             tray::set_now_playing,
             notes::list_notes,
             groups::list_groups,
+            backup::export_backup,
+            backup::backup_info,
+            backup::list_auto_backups,
+            backup::restore_backup,
             links::links_for_item,
             links::link_items,
             links::unlink_items,
