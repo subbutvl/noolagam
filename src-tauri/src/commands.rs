@@ -21,10 +21,11 @@ pub struct AppState {
     pub db_path: PathBuf,
     pub data_dir: PathBuf,
     pub scan: Arc<ScanControl>,
+    pub comics: crate::reader::ComicCache,
 }
 
 impl AppState {
-    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
         // A panic while holding the lock must not brick the app.
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -463,7 +464,9 @@ pub fn list_items(state: State<'_, AppState>, query: ListQuery) -> Result<Page> 
     } else {
         format!("WHERE {}", wheres.join(" AND "))
     };
-    let order = match query.sort.as_str() {
+    // Continue reading always lists the most recently opened first.
+    let sort = if query.view == "reading" { "opened" } else { query.sort.as_str() };
+    let order = match sort {
         "author" => "author_sort IS NULL, author_sort COLLATE NOCASE, i.sort_title COLLATE NOCASE",
         "added" => "i.added_at DESC, i.id DESC",
         "opened" => "i.last_opened_at IS NULL, i.last_opened_at DESC, i.sort_title COLLATE NOCASE",

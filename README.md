@@ -30,6 +30,10 @@ utilities for heavy one-off jobs such as cover thumbnails.
 | Filters: format, language, read status, rating, badges, available/offline/missing | Done |
 | List view (title, author, series, format, size, added, badges) | Done |
 | Quick rescan when a library drive is plugged in (can be turned off) | Done |
+| **Phase 2:** EPUB and AZW3 reader (foliate-js) with fonts, size, spacing, margins, themes, one or two pages | Done |
+| PDF viewer (pdf.js, byte-range loading), comic viewer for CBZ and CBR | Done |
+| Last position, reader settings (global or per book), reading session log | Done |
+| Audiobook player, tray, media keys, notes and highlights | Next |
 | Readers, groups, duplicates, linking, backup | Later phases |
 
 ## Requirements (Windows)
@@ -95,6 +99,7 @@ src-tauri/               Rust core
   src/names.rs           Filename guesses, natural sort, globbing
   src/metadata.rs        EPUB, AZW3 and audio tag readers
   src/catalog.rs         Applies metadata: people, tags, categories, badges, search index
+  src/reader.rs          book: protocol (file bytes, comic pages), positions, sessions
   src/drives.rs          Watches for drives plugged in or removed
   src/extract.rs         Runs the utility after a scan and stores covers and PDF results
   src/commands.rs        Commands the UI calls

@@ -11,3 +11,4 @@ utilities/**/build/
 utilities/**/dist/
 
 src-tauri/binaries/
+public/pdfjs/
