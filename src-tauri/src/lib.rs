@@ -8,6 +8,7 @@ mod error;
 mod extract;
 mod metadata;
 mod names;
+mod reader;
 mod scanner;
 mod volume;
 
@@ -30,6 +31,11 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // Book files and comic pages for the readers (see reader.rs).
+        .register_asynchronous_uri_scheme_protocol("book", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            std::thread::spawn(move || responder.respond(reader::handle(&app, &request)));
+        })
         .setup(|app| {
             // Database and covers live in the app data folder, never in book folders.
             let data_dir = app.path().app_data_dir()?;
@@ -39,7 +45,7 @@ pub fn run() {
             db::migrate(&mut conn)?;
             let scan = Arc::new(scanner::ScanControl::default());
             drives::watch(app.handle().clone(), scan.clone(), db_path.clone(), data_dir.clone());
-            app.manage(AppState { db: Mutex::new(conn), db_path, data_dir, scan });
+            app.manage(AppState { db: Mutex::new(conn), db_path, data_dir, scan, comics: Default::default() });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -60,6 +66,12 @@ pub fn run() {
             commands::list_folder_rules,
             commands::add_folder_rule,
             commands::remove_folder_rule,
+            reader::open_book,
+            reader::close_book,
+            reader::save_position,
+            reader::log_session,
+            reader::get_reader_settings,
+            reader::set_reader_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Noolagam");

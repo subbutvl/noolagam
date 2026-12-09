@@ -21,13 +21,16 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost",
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' asset: http://asset.localhost book: http://book.localhost data: blob:; style-src 'self' 'unsafe-inline' blob:; font-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; media-src 'self' book: http://book.localhost blob:; connect-src 'self' ipc: http://ipc.localhost book: http://book.localhost blob: data:",
       "assetProtocol": {
         "enable": true,
         "scope": [
           "$APPDATA/covers/**"
         ]
-      }
+      },
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ]
     }
   },
   "bundle": {

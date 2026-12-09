@@ -3,7 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, coverUrl, formatBytes, formatDuration, seriesLabel, type ItemDetail } from "../lib/api";
 import { BADGE_LABEL, Cover, isTamil } from "./Cover";
 
-type Props = { itemId: number; dataDir: string | undefined; refreshKey: number; onClose: () => void };
+type Props = { itemId: number; dataDir: string | undefined; refreshKey: number; onClose: () => void; onOpen: (id: number) => void };
 
 const BADGE_HELP: Record<string, string> = {
   drm: "This book is copy-protected (DRM). Noolagam lists it but can't open it.",
@@ -12,7 +12,7 @@ const BADGE_HELP: Record<string, string> = {
   error: "This file couldn't be read. See the error below.",
 };
 
-export function DetailPanel({ itemId, dataDir, refreshKey, onClose }: Props) {
+export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen }: Props) {
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -127,6 +127,20 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose }: Props) {
         )}
       </dl>
       <div className="actions">
+        {item.kind === "audiobook" ? (
+          <button type="button" className="btn btn-primary" disabled title="The audiobook player arrives in the next update">
+            Listen (coming next)
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => onOpen(item.id)}
+            disabled={!first || first.status === "missing" || first.status === "drm"}
+          >
+            {item.readStatus === "reading" ? "Continue reading" : "Read"}
+          </button>
+        )}
         <button type="button" className="btn" onClick={reveal} disabled={!first}>
           Show in Explorer
         </button>
@@ -134,7 +148,7 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose }: Props) {
           Search on Google
         </button>
       </div>
-      <p className="note">Readers, editing, groups and audio linking arrive in the next phases.</p>
+      <p className="note">Double-click a book in the library to open it. Editing, groups and audio linking arrive in later phases.</p>
     </aside>
   );
 }

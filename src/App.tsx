@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   activeFilterCount,
@@ -23,6 +23,8 @@ import { ScanBanner } from "./components/ScanBanner";
 import { LibraryGrid } from "./components/LibraryGrid";
 import { DetailPanel } from "./components/DetailPanel";
 import { SettingsView } from "./components/SettingsView";
+// Readers load on first use, so the library opens fast and light.
+const ReaderView = lazy(() => import("./components/reader/ReaderView").then((m) => ({ default: m.ReaderView })));
 
 const VIEW_TITLES: Record<string, string> = {
   all: "All books",
@@ -51,6 +53,7 @@ export default function App() {
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [readingId, setReadingId] = useState<number | null>(null);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
@@ -230,14 +233,26 @@ export default function App() {
                   dataDir={summary?.dataDir}
                   selectedId={selectedId}
                   onSelect={setSelectedId}
+                  onOpen={setReadingId}
                   onTotal={onTotal}
                 />
               </section>
-              {selectedId !== null && <DetailPanel itemId={selectedId} dataDir={summary?.dataDir} refreshKey={refreshKey} onClose={() => setSelectedId(null)} />}
+              {selectedId !== null && <DetailPanel itemId={selectedId} dataDir={summary?.dataDir} refreshKey={refreshKey} onClose={() => setSelectedId(null)} onOpen={setReadingId} />}
             </>
           )}
         </div>
       </div>
+      {readingId !== null && (
+        <Suspense fallback={<div className="reader" />}>
+        <ReaderView
+          itemId={readingId}
+          onClose={() => {
+            setReadingId(null);
+            setRefreshKey((k) => k + 1); // read status and last opened changed
+          }}
+        />
+        </Suspense>
+      )}
     </div>
   );
 }

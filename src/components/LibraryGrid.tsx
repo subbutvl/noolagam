@@ -19,6 +19,8 @@ type Props = {
   dataDir: string | undefined;
   selectedId: number | null;
   onSelect: (id: number) => void;
+  /** Double-click or Enter: open the reader. */
+  onOpen: (id: number) => void;
   onTotal: (n: number) => void;
 };
 
@@ -26,7 +28,7 @@ type Props = {
  * Virtualised cover grid. Only rows on screen are drawn, and rows are fetched
  * from SQLite a page at a time, so a 50,000-book library stays light.
  */
-export function LibraryGrid({ search, sort, view, categoryId, filters, layout, refreshKey, offlineRoots, dataDir, selectedId, onSelect, onTotal }: Props) {
+export function LibraryGrid({ search, sort, view, categoryId, filters, layout, refreshKey, offlineRoots, dataDir, selectedId, onSelect, onOpen, onTotal }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   const [total, setTotal] = useState(0);
@@ -147,6 +149,7 @@ export function LibraryGrid({ search, sort, view, categoryId, filters, layout, r
                 aria-selected={item.id === selectedId}
                 style={{ top: row.start }}
                 onClick={() => onSelect(item.id)}
+                onDoubleClick={() => onOpen(item.id)}
               >
                 <span role="gridcell" className="list-title" lang={isTamil(item.title) ? "ta" : undefined} title={item.title}>
                   {item.title}
@@ -203,6 +206,7 @@ export function LibraryGrid({ search, sort, view, categoryId, filters, layout, r
                   className={`tile${item.status === "missing" ? " missing" : ""}`}
                   aria-selected={item.id === selectedId}
                   onClick={() => onSelect(item.id)}
+                  onDoubleClick={() => onOpen(item.id)}
                 >
                   <Cover
                     item={item}
