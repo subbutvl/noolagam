@@ -22,8 +22,10 @@ utilities for heavy one-off jobs such as cover thumbnails.
 | External drives: drive found again after a letter change, offline drives keep their books | Done |
 | Audiobook folders (one item per folder of MP3s, natural track order) | Done |
 | Titles and authors guessed from filenames | Done |
-| Real metadata from EPUB, PDF, AZW3 and audio tags; DRM and legacy Tamil badges | Next |
-| Thumbnail utility (Python) | Written and tested; wiring into the app is next |
+| Metadata from EPUB (calibre and EPUB 3 series), AZW3 (EXTH), audio tags, PDF info | Done |
+| Badges: DRM (EPUB, AZW3), legacy Tamil font PDF, image-only PDF, unreadable file | Done |
+| Starter categories (Tamil, Comics, Audiobooks) and subjects as tags | Done |
+| Covers made after each scan by the bundled utility, shown in the grid | Done |
 | Readers, groups, duplicates, linking, backup | Later phases |
 
 ## Requirements (Windows)
@@ -38,8 +40,12 @@ utilities for heavy one-off jobs such as cover thumbnails.
 
 ```powershell
 npm install
+npm run utils:build    # once: builds the bundled Python utility (needs Python 3.11+)
 npm run app:dev        # starts Vite and the Tauri window with hot reload
 ```
+
+`utils:build` makes `src-tauri\binaries\noolagam-utils-<target>.exe`, which Tauri
+ships next to the app. Rebuild it after changing anything in `utilities/`.
 
 Tests:
 
@@ -48,7 +54,7 @@ cd src-tauri; cargo test
 ```
 
 ```powershell
-utilities\.venv\Scripts\python utilities\thumbnails\test_thumbs.py
+utilities\.venv\Scripts\python utilities\extract\test_extract.py
 ```
 
 ## Build the Windows app
@@ -83,9 +89,13 @@ src-tauri/               Rust core
   src/scanner.rs         Background scan, fingerprints, move detection
   src/volume.rs          Drive identity by volume serial
   src/names.rs           Filename guesses, natural sort, globbing
+  src/metadata.rs        EPUB, AZW3 and audio tag readers
+  src/catalog.rs         Applies metadata: people, tags, categories, badges, search index
+  src/extract.rs         Runs the utility after a scan and stores covers and PDF results
   src/commands.rs        Commands the UI calls
 utilities/               Python command-line tools the app starts on demand
-  thumbnails/            Cover thumbnail maker
+  extract/               Covers, PDF metadata and PDF text checks
+  build.ps1              Builds the bundled exe (PyInstaller, see noolagam-utils.spec)
 ```
 
 ## How scanning works
@@ -101,3 +111,9 @@ utilities/               Python command-line tools the app starts on demand
    last 64 KB. A new file whose fingerprint matches a vanished one is the same
    book, moved or renamed, and keeps its history.
 5. Files not seen are marked Missing, never deleted from the database.
+6. Metadata is read from EPUB, AZW3 and audio files during the scan. Anything
+   you edit by hand later (edited_fields) is never overwritten.
+7. After the scan, the bundled utility makes covers and checks PDFs: title and
+   author, page count, and whether the text is Unicode Tamil, other text, or
+   none (scanned). A Tamil PDF with only Latin-looking text gets the Legacy
+   font badge. It runs at low priority and can be stopped.

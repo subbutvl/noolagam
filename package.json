@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "app:dev": "tauri dev",
-    "app:build": "tauri build"
+    "app:build": "tauri build",
+    "utils:build": "powershell -NoProfile -ExecutionPolicy Bypass -File utilities/build.ps1"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.1",

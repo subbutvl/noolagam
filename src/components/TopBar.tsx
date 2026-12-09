@@ -31,6 +31,7 @@ export function TopBar({ search, onSearch, sort, onSort, scanning, onRescan }: P
         <select className="select" value={sort} onChange={(e) => onSort(e.target.value as Sort)}>
           <option value="title">Title</option>
           <option value="author">Author</option>
+          <option value="series">Series order</option>
           <option value="added">Date added</option>
           <option value="opened">Last opened</option>
           <option value="size">File size</option>

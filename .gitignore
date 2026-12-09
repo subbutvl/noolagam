@@ -9,4 +9,5 @@ __pycache__/
 .venv/
 utilities/**/build/
 utilities/**/dist/
-*.spec
+
+src-tauri/binaries/

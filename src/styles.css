@@ -222,3 +222,14 @@ a { color: inherit; text-decoration: none; }
 .error-text { color: var(--danger); font-size: 13px; }
 .inline-form { display: flex; gap: 8px; margin-top: 10px; }
 .inline-form input { flex: 1; height: 36px; border: 1px solid var(--line2); border-radius: 8px; padding: 0 10px; background: var(--surface2); }
+
+/* Real covers */
+.cover.has-image { padding: 0; }
+.cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cover.has-image .badges { position: absolute; left: 6px; right: 6px; bottom: 6px; }
+.detail .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font-size: 12px; padding: 4px 9px; border-radius: 999px; background: var(--chip); color: var(--chipInk); }
+.chip.cat { background: var(--accentTint); color: var(--accentInk); }
+.detail .series { font-size: 13px; color: var(--accentText); font-weight: 600; }
+.detail .desc { font-size: 13px; color: var(--muted); line-height: 1.5; max-height: 9em; overflow: auto; margin: 0; }
+.badge-row { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -1,11 +1,18 @@
 import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, formatBytes, type ItemDetail } from "../lib/api";
-import { Cover } from "./Cover";
+import { api, coverUrl, formatBytes, formatDuration, seriesLabel, type ItemDetail } from "../lib/api";
+import { BADGE_LABEL, Cover, isTamil } from "./Cover";
 
-type Props = { itemId: number; onClose: () => void };
+type Props = { itemId: number; dataDir: string | undefined; refreshKey: number; onClose: () => void };
 
-export function DetailPanel({ itemId, onClose }: Props) {
+const BADGE_HELP: Record<string, string> = {
+  drm: "This book is copy-protected (DRM). Noolagam lists it but can't open it.",
+  legacy_tamil: "Uses an old Tamil font, so search inside the book is limited. Searching the library by title still works.",
+  image_only: "Scanned pages with no text layer, so the book can't be searched inside.",
+  error: "This file couldn't be read. See the error below.",
+};
+
+export function DetailPanel({ itemId, dataDir, refreshKey, onClose }: Props) {
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -19,17 +26,25 @@ export function DetailPanel({ itemId, onClose }: Props) {
     return () => {
       alive = false;
     };
-  }, [itemId]);
+  }, [itemId, refreshKey]);
 
   if (error) return <aside className="detail"><p className="error-text">{error}</p></aside>;
-  if (!item) return <aside className="detail" aria-busy="true" />;
+  if (!item || item.id !== itemId) return <aside className="detail" aria-busy="true" />;
 
   const first = item.files[0];
   const size = item.files.reduce((n, f) => n + f.size, 0);
   const authors = item.authors.join(", ");
+  const badges = item.badges.split(",").filter(Boolean);
+  const series = seriesLabel(item.series, item.seriesIndex);
   const google = () =>
     openUrl(`https://www.google.com/search?q=${encodeURIComponent(`"${item.title}" ${authors} book`)}`);
   const reveal = () => first && api.revealFile(first.id).catch((e) => setError(String(e)));
+  const length =
+    item.pagesOrDuration == null
+      ? null
+      : item.kind === "audiobook"
+        ? formatDuration(item.pagesOrDuration)
+        : `${item.pagesOrDuration} pages`;
 
   return (
     <aside className="detail" aria-label="Book details">
@@ -39,6 +54,7 @@ export function DetailPanel({ itemId, onClose }: Props) {
         </button>
       </div>
       <Cover
+        src={coverUrl(dataDir, item.cover)}
         item={{
           id: item.id,
           title: item.title,
@@ -52,23 +68,55 @@ export function DetailPanel({ itemId, onClose }: Props) {
         }}
       />
       <div>
-        <h2 lang={/[஀-௿]/.test(item.title) ? "ta" : undefined}>{item.title}</h2>
+        <h2 lang={isTamil(item.title) ? "ta" : undefined}>{item.title}</h2>
         {authors && <div className="authors">{authors}</div>}
+        {item.narrators.length > 0 && <div className="authors">Narrated by {item.narrators.join(", ")}</div>}
       </div>
+      {series && <div className="series">Series: {series}</div>}
+      {(item.categories.length > 0 || item.tags.length > 0) && (
+        <div className="chips">
+          {item.categories.map((c) => (
+            <span key={`c-${c}`} className="chip cat">{c}</span>
+          ))}
+          {item.tags.map((t) => (
+            <span key={`t-${t}`} className="chip">#{t}</span>
+          ))}
+        </div>
+      )}
+      {badges.map((b) => (
+        <p key={b} className="note">
+          <span className={`badge ${BADGE_LABEL[b]?.[1] ?? ""}`}>{BADGE_LABEL[b]?.[0] ?? b}</span> {BADGE_HELP[b]}
+        </p>
+      ))}
+      {item.description && <p className="desc">{item.description}</p>}
       <dl className="meta">
         <dt>Format</dt>
         <dd>
           {first?.format.toUpperCase()} · {formatBytes(size)}
           {item.files.length > 1 ? ` · ${item.files.length} files` : ""}
         </dd>
-        <dt>Status</dt>
-        <dd>{first?.status === "ok" ? "Available" : first?.status === "missing" ? "Missing" : first?.status}</dd>
+        {length && (
+          <>
+            <dt>{item.kind === "audiobook" ? "Length" : "Pages"}</dt>
+            <dd>{length}</dd>
+          </>
+        )}
+        {(item.publisher || item.published) && (
+          <>
+            <dt>Published</dt>
+            <dd>{[item.publisher, item.published?.slice(0, 10)].filter(Boolean).join(", ")}</dd>
+          </>
+        )}
         {item.language && (
           <>
             <dt>Language</dt>
-            <dd>{item.language === "ta" ? "Tamil" : item.language}</dd>
+            <dd>{item.language.startsWith("ta") ? "Tamil" : item.language}</dd>
           </>
         )}
+        <dt>Status</dt>
+        <dd>
+          {first?.status === "ok" ? "Available" : first?.status === "missing" ? "Missing" : first?.status === "drm" ? "DRM, can't open" : first?.status}
+        </dd>
         <dt>Path</dt>
         <dd>{first?.path}</dd>
         {first?.error && (

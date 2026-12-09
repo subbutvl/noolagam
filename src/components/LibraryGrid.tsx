@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { api, type ItemRow, type Sort, type View } from "../lib/api";
+import { api, coverUrl, seriesLabel, type ItemRow, type Sort, type View } from "../lib/api";
 import { Cover } from "./Cover";
 
 const PAGE = 240;
@@ -12,6 +12,7 @@ type Props = {
   /** Bumped by the parent to reload, for example while a scan adds books. */
   refreshKey: number;
   offlineRoots: Set<number>;
+  dataDir: string | undefined;
   selectedId: number | null;
   onSelect: (id: number) => void;
   onTotal: (n: number) => void;
@@ -21,7 +22,7 @@ type Props = {
  * Virtualised cover grid. Only rows on screen are drawn, and rows are fetched
  * from SQLite a page at a time, so a 50,000-book library stays light.
  */
-export function LibraryGrid({ search, sort, view, refreshKey, offlineRoots, selectedId, onSelect, onTotal }: Props) {
+export function LibraryGrid({ search, sort, view, refreshKey, offlineRoots, dataDir, selectedId, onSelect, onTotal }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   const [total, setTotal] = useState(0);
@@ -138,9 +139,15 @@ export function LibraryGrid({ search, sort, view, refreshKey, offlineRoots, sele
                   aria-selected={item.id === selectedId}
                   onClick={() => onSelect(item.id)}
                 >
-                  <Cover item={item} offline={item.rootId != null && offlineRoots.has(item.rootId)} />
+                  <Cover
+                    item={item}
+                    src={coverUrl(dataDir, item.cover)}
+                    offline={item.rootId != null && offlineRoots.has(item.rootId)}
+                  />
                   <div className="tile-title">{item.title}</div>
-                  <div className="tile-sub">{item.authors || kindLabel(item)}</div>
+                  <div className="tile-sub">
+                    {seriesLabel(item.series, item.seriesIndex) ?? (item.authors || kindLabel(item))}
+                  </div>
                 </button>
               );
             })}

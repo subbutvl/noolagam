@@ -6,7 +6,7 @@ on stdout, so the app can show progress. Each can also be run by hand.
 
 | Utility | What it does | Phase |
 | --- | --- | --- |
-| `thumbnails/noolagam_thumbs.py` | Makes cover thumbnails (about 300 px tall, JPEG, under 40 KB) named by file fingerprint | 1 |
+| `extract/noolagam_extract.py` | Covers (about 300 px tall, JPEG, under 40 KB, named by fingerprint), PDF title/author/pages and text check | 1 |
 
 ## Set up for development
 
@@ -19,30 +19,30 @@ py -m venv .venv
 ## Run by hand
 
 ```powershell
-.venv\Scripts\python thumbnails\noolagam_thumbs.py --job job.json --out "$env:APPDATA\app.noolagam.desktop\covers"
+.venv\Scripts\python extract\noolagam_extract.py --job job.json --out "$env:APPDATA\app.noolagam.desktop\covers"
 ```
 
 `job.json` is a list of books:
 
 ```json
-[{ "fingerprint": "9f2c41d07a1be3c8", "path": "E:\\Books\\Kalki - Ponniyin Selvan.epub", "format": "epub" }]
+[{ "fileId": 12, "fingerprint": "9f2c41d07a1be3c8", "path": "E:\\Books\\Moby-Dick.pdf", "format": "pdf" }]
 ```
 
 Output, one line per book, then a summary:
 
 ```json
-{"event": "done", "fingerprint": "9f2c41d07a1be3c8", "cover": "9f2c41d07a1be3c8.jpg", "bytes": 21844}
-{"event": "skipped", "fingerprint": "...", "reason": "no image found"}
-{"event": "finished", "made": 1, "skipped": 0, "failed": 0}
+{"event": "item", "fileId": 12, "cover": "9f2c41d07a1be3c8.jpg", "pdf": {"title": "Moby-Dick", "author": "Herman Melville", "pages": 640, "text": "other"}}
+{"event": "finished", "covers": 1, "noCover": 0, "failed": 0}
 ```
 
 ## Ship
 
-The app ships each utility as one bundled `.exe`, so Subbu doesn't need Python:
+The app ships the utility as one bundled exe, so Subbu doesn't need Python:
 
 ```powershell
-.venv\Scripts\pip install pyinstaller
-.venv\Scripts\pyinstaller --onefile --name noolagam-thumbs thumbnails\noolagam_thumbs.py
+npm run utils:build
 ```
 
-Wiring the bundled exe into the Tauri app as a sidecar comes with the thumbnail step of phase 1.
+This runs `build.ps1`, which uses `noolagam-utils.spec` to leave out the parts of
+PyMuPDF we never use (layout models, dev libraries), keeping the exe near 30 MB,
+and copies it to `src-tauri\binaries\` for Tauri to bundle.
