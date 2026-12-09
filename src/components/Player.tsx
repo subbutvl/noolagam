@@ -17,6 +17,7 @@ import {
   type Sleep,
 } from "../lib/player";
 import { isTamil } from "./Cover";
+import { notesApi } from "../lib/notes";
 
 const Icon = ({ d, label }: { d: string; label: string }) => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-label={label} role="img">
@@ -55,6 +56,7 @@ function sleepLabel(s: Sleep, now: number): string {
 export function Player({ dataDir }: { dataDir: string | undefined }) {
   const p = usePlayer();
   const [now, setNow] = useState(Date.now());
+  const [marked, setMarked] = useState(false);
   const b = p.book;
   const cover = b ? coverUrl(dataDir, b.cover) : null;
   useEffect(() => setMediaArtwork(cover), [cover]);
@@ -174,9 +176,27 @@ export function Player({ dataDir }: { dataDir: string | undefined }) {
               </label>
               {sleepSelect}
             </div>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setExpanded(false)}>
-              Hide
-            </button>
+            <div className="player-options">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  notesApi
+                    .add({ itemId: b.itemId, kind: "bookmark", locator: p.time.toFixed(1), label: chapter?.title ?? null, quote: null, percent: total ? p.time / total : null })
+                    .then(() => {
+                      setMarked(true);
+                      setTimeout(() => setMarked(false), 2000);
+                      window.dispatchEvent(new Event("notes-changed"));
+                    })
+                    .catch(() => {});
+                }}
+              >
+                {marked ? "Bookmarked" : `Bookmark ${formatTime(p.time)}`}
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setExpanded(false)}>
+                Hide
+              </button>
+            </div>
           </div>
           {b.chapters.length > 0 && (
             <ol className="chapters" aria-label="Chapters">

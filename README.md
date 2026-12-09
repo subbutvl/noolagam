@@ -35,7 +35,8 @@ utilities for heavy one-off jobs such as cover thumbnails.
 | Last position, reader settings (global or per book), reading session log | Done |
 | Audiobook player: M4B chapters, skip, 0.75–2× speed, sleep timer, resume | Done |
 | Tray icon, close-to-tray, Windows media keys and media flyout | Done |
-| Notes and highlights | Next |
+| Highlights in four colours, notes, bookmarks (ebooks, PDFs, comics, audiobooks) | Done |
+| Series groups and duplicate finder | Next |
 | Readers, groups, duplicates, linking, backup | Later phases |
 
 ## Requirements (Windows)

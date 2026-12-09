@@ -122,16 +122,17 @@ export function seek(t: number) {
   set({ time: t });
 }
 
-export async function openAudiobook(itemId: number) {
+export async function openAudiobook(itemId: number, startAt?: string) {
   if (state.book?.itemId === itemId) {
     set({ expanded: true });
+    if (startAt != null) seek(Number(startAt) || 0);
     return;
   }
   stop();
   set({ loading: true, error: null, expanded: true });
   try {
     const book = await invoke<Audiobook>("open_audiobook", { itemId });
-    const start = Number(book.locator ?? 0) || 0;
+    const start = Number(startAt ?? book.locator ?? 0) || 0;
     set({ book, track: -1, time: start, loading: false });
     audio.removeAttribute("src");
     seek(start);

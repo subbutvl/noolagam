@@ -22,3 +22,6 @@ export const parsePage = (locator: string | null): number | null => {
   const m = locator?.match(/^page:(\d+)$/);
   return m ? Number(m[1]) : null;
 };
+
+/** Text selected in an ebook; x and y are relative to the reader body. */
+export type Selection = { locator: string; text: string; x: number; y: number; clear: () => void };

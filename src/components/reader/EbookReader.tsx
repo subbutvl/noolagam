@@ -1,11 +1,13 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import "foliate-js/view.js";
+import { Overlayer } from "foliate-js/overlayer.js";
 import sansTamil400 from "@fontsource/noto-sans-tamil/files/noto-sans-tamil-tamil-400-normal.woff2?url";
 import sansTamil700 from "@fontsource/noto-sans-tamil/files/noto-sans-tamil-tamil-700-normal.woff2?url";
 import serifTamil400 from "@fontsource/noto-serif-tamil/files/noto-serif-tamil-tamil-400-normal.woff2?url";
 import serifTamil700 from "@fontsource/noto-serif-tamil/files/noto-serif-tamil-tamil-700-normal.woff2?url";
 import { fileUrl, themeColors, type OpenBook, type Resolved } from "../../lib/reader";
-import type { ReaderHandle, Location, TocEntry } from "./types";
+import type { ReaderHandle, Location, TocEntry, Selection } from "./types";
+import { colorHex, type Note } from "../../lib/notes";
 
 const abs = (u: string) => new URL(u, location.href).href;
 
@@ -45,6 +47,9 @@ type FoliateView = HTMLElement & {
   prev: () => Promise<void>;
   goTo: (t: string) => Promise<void>;
   goToFraction: (f: number) => Promise<void>;
+  getCFI: (index: number, range: Range) => string;
+  addAnnotation: (a: { value: string; color?: string }, remove?: boolean) => Promise<unknown>;
+  deleteAnnotation: (a: { value: string }) => Promise<unknown>;
   book: { toc?: { label: string; href: string; subitems?: unknown[] }[]; dir?: string };
   renderer: HTMLElement & { setStyles?: (css: string) => void; next: () => void; prev: () => void };
 };
@@ -56,15 +61,21 @@ type Props = {
   onToc: (toc: TocEntry[]) => void;
   onError: (msg: string) => void;
   onKey: (e: KeyboardEvent) => void;
+  highlights: Note[];
+  onSelect: (s: Selection | null) => void;
+  onShowNote: (locator: string) => void;
 };
 
 /** EPUB and AZW3 (KF8) through foliate-js, reflowed and paginated. */
-export const EbookReader = forwardRef<ReaderHandle, Props>(function EbookReader({ book, settings, onLocation, onToc, onError, onKey }, ref) {
+export const EbookReader = forwardRef<ReaderHandle, Props>(function EbookReader({ book, settings, onLocation, onToc, onError, onKey, highlights, onSelect, onShowNote }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<FoliateView | null>(null);
   const [ready, setReady] = useState(false);
-  const cb = useRef({ onLocation, onToc, onError, onKey });
-  cb.current = { onLocation, onToc, onError, onKey };
+  const [opened, setOpened] = useState(false);
+  const cb = useRef({ onLocation, onToc, onError, onKey, onSelect, onShowNote });
+  cb.current = { onLocation, onToc, onError, onKey, onSelect, onShowNote };
+  // Highlights currently drawn, by CFI, with their colour.
+  const drawn = useRef(new Map<string, string>());
 
   useImperativeHandle(ref, () => ({
     next: () => viewRef.current?.next(),
@@ -90,9 +101,35 @@ export const EbookReader = forwardRef<ReaderHandle, Props>(function EbookReader(
     });
     view.addEventListener("load", (e: Event) => {
       // Keys pressed inside a chapter frame still turn pages.
-      const doc = (e as CustomEvent).detail.doc as Document;
+      const { doc, index } = (e as CustomEvent).detail as { doc: Document; index: number };
       doc.addEventListener("keydown", (ev) => cb.current.onKey(ev));
+      // Selecting text offers to highlight it.
+      const check = () => {
+        const sel = doc.getSelection();
+        if (!sel || sel.isCollapsed || !sel.rangeCount) return cb.current.onSelect(null);
+        const range = sel.getRangeAt(0);
+        const text = sel.toString().trim();
+        if (!text) return cb.current.onSelect(null);
+        const r = range.getBoundingClientRect();
+        const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
+        const hostBox = host.current?.getBoundingClientRect();
+        if (!frame || !hostBox) return;
+        cb.current.onSelect({
+          locator: view.getCFI(index, range),
+          text,
+          x: frame.left + r.left + r.width / 2 - hostBox.left,
+          y: frame.top + r.top - hostBox.top,
+          clear: () => sel.removeAllRanges(),
+        });
+      };
+      doc.addEventListener("pointerup", () => setTimeout(check, 10));
+      doc.addEventListener("keyup", (ev) => ev.shiftKey && check());
     });
+    view.addEventListener("draw-annotation", (e: Event) => {
+      const { draw, annotation } = (e as CustomEvent).detail;
+      draw(Overlayer.highlight, { color: colorHex(annotation.color) });
+    });
+    view.addEventListener("show-annotation", (e: Event) => cb.current.onShowNote((e as CustomEvent).detail.value));
     (async () => {
       try {
         const res = await fetch(fileUrl(book.fileId));
@@ -106,6 +143,7 @@ export const EbookReader = forwardRef<ReaderHandle, Props>(function EbookReader(
         setReady(true);
         cb.current.onToc(flatten(view.book.toc ?? []));
         await view.init({ lastLocation: book.locator, showTextStart: !book.locator });
+        setOpened(true);
       } catch (e) {
         cb.current.onError(`Couldn't open this book: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -115,6 +153,7 @@ export const EbookReader = forwardRef<ReaderHandle, Props>(function EbookReader(
       view.close?.();
       view.remove();
       viewRef.current = null;
+      drawn.current.clear();
     };
   }, [book.fileId, book.format, book.locator]);
 
@@ -131,10 +170,32 @@ export const EbookReader = forwardRef<ReaderHandle, Props>(function EbookReader(
     r.setAttribute("margin", "48px");
     r.setStyles?.(bookCss(settings));
     // The space around the text columns belongs to the paginator, not the book.
-    const { bg } = themeColors(settings.theme);
+    const { bg, dark } = themeColors(settings.theme);
     r.style.background = bg;
     view.style.background = bg;
+    // Highlights: strong enough to see, text still readable through them.
+    view.style.setProperty("--overlayer-highlight-opacity", dark ? "0.4" : "0.55");
+    view.style.setProperty("--overlayer-highlight-blend-mode", dark ? "screen" : "multiply");
   }, [ready, settings]);
+
+  // Keep drawn highlights in step with the list (added, recoloured, deleted).
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!opened || !view) return;
+    const want = new Map(highlights.map((h) => [h.locator, h.color]));
+    for (const [value, color] of drawn.current) {
+      if (want.get(value) !== color) {
+        view.deleteAnnotation({ value }).catch(() => {});
+        drawn.current.delete(value);
+      }
+    }
+    for (const [value, color] of want) {
+      if (!drawn.current.has(value)) {
+        drawn.current.set(value, color);
+        view.addAnnotation({ value, color } as { value: string; color: string }).catch(() => {});
+      }
+    }
+  }, [opened, highlights]);
 
   const { bg } = themeColors(settings.theme);
   return <div ref={host} className="ebook-host" style={{ background: bg }} />;
