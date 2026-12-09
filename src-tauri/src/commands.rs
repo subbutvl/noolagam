@@ -671,7 +671,7 @@ pub fn reveal_file(state: State<'_, AppState>, file_id: i64) -> Result<()> {
 
 // ---------- Settings ----------
 
-const SETTING_KEYS: &[&str] = &["theme", "ui_font", "ui_text_size", "grid_density", "sort", "view_mode"];
+const SETTING_KEYS: &[&str] = &["theme", "ui_font", "ui_text_size", "grid_density", "sort", "view_mode", "scan_on_plugin", "close_action"];
 
 #[tauri::command]
 pub fn get_settings(state: State<'_, AppState>) -> Result<HashMap<String, String>> {

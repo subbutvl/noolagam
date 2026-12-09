@@ -3,7 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, coverUrl, formatBytes, formatDuration, seriesLabel, type ItemDetail } from "../lib/api";
 import { BADGE_LABEL, Cover, isTamil } from "./Cover";
 
-type Props = { itemId: number; dataDir: string | undefined; refreshKey: number; onClose: () => void; onOpen: (id: number) => void };
+type Props = { itemId: number; dataDir: string | undefined; refreshKey: number; onClose: () => void; onOpen: (id: number, kind: string) => void };
 
 const BADGE_HELP: Record<string, string> = {
   drm: "This book is copy-protected (DRM). Noolagam lists it but can't open it.",
@@ -128,14 +128,14 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen }: Pr
       </dl>
       <div className="actions">
         {item.kind === "audiobook" ? (
-          <button type="button" className="btn btn-primary" disabled title="The audiobook player arrives in the next update">
-            Listen (coming next)
+          <button type="button" className="btn btn-primary" onClick={() => onOpen(item.id, item.kind)} disabled={!first || first.status === "missing"}>
+            {item.readStatus === "reading" ? "Continue listening" : "Listen"}
           </button>
         ) : (
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => onOpen(item.id)}
+            onClick={() => onOpen(item.id, item.kind)}
             disabled={!first || first.status === "missing" || first.status === "drm"}
           >
             {item.readStatus === "reading" ? "Continue reading" : "Read"}
@@ -148,7 +148,7 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen }: Pr
           Search on Google
         </button>
       </div>
-      <p className="note">Double-click a book in the library to open it. Editing, groups and audio linking arrive in later phases.</p>
+      <p className="note">Double-click a book in the library to open it. Audiobooks keep playing while you browse.</p>
     </aside>
   );
 }

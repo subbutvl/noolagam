@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
 import {
   activeFilterCount,
   api,
@@ -23,6 +24,8 @@ import { ScanBanner } from "./components/ScanBanner";
 import { LibraryGrid } from "./components/LibraryGrid";
 import { DetailPanel } from "./components/DetailPanel";
 import { SettingsView } from "./components/SettingsView";
+import { Player } from "./components/Player";
+import { openAudiobook } from "./lib/player";
 // Readers load on first use, so the library opens fast and light.
 const ReaderView = lazy(() => import("./components/reader/ReaderView").then((m) => ({ default: m.ReaderView })));
 
@@ -54,6 +57,12 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [readingId, setReadingId] = useState<number | null>(null);
+  // Closed to the tray: drop the grid and reader, keep only the player.
+  const [hidden, setHidden] = useState(false);
+  const openItem = useCallback((id: number, kind: string) => {
+    if (kind === "audiobook") openAudiobook(id);
+    else setReadingId(id);
+  }, []);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
@@ -88,6 +97,8 @@ export default function App() {
       onLibraryUpdated(() => setRefreshKey((k) => k + 1)),
       // A scan can also start by itself when a library drive is plugged in.
       onScanStarted(() => setScanning(true)),
+      listen("window-hidden", () => setHidden(true)),
+      listen("window-shown", () => setHidden(false)),
       onDrivesChanged(() => {
         loadSummary();
         setRefreshKey((k) => k + 1);
@@ -143,6 +154,8 @@ export default function App() {
       : "";
   const onTotal = useCallback((n: number) => setTotal(n), []);
   const noRoots = summary !== null && summary.roots.length === 0;
+
+  if (hidden) return <Player dataDir={summary?.dataDir} />;
 
   return (
     <div className="app">
@@ -233,14 +246,15 @@ export default function App() {
                   dataDir={summary?.dataDir}
                   selectedId={selectedId}
                   onSelect={setSelectedId}
-                  onOpen={setReadingId}
+                  onOpen={openItem}
                   onTotal={onTotal}
                 />
               </section>
-              {selectedId !== null && <DetailPanel itemId={selectedId} dataDir={summary?.dataDir} refreshKey={refreshKey} onClose={() => setSelectedId(null)} onOpen={setReadingId} />}
+              {selectedId !== null && <DetailPanel itemId={selectedId} dataDir={summary?.dataDir} refreshKey={refreshKey} onClose={() => setSelectedId(null)} onOpen={openItem} />}
             </>
           )}
         </div>
+        <Player dataDir={summary?.dataDir} />
       </div>
       {readingId !== null && (
         <Suspense fallback={<div className="reader" />}>
