@@ -9,6 +9,7 @@ mod error;
 mod extract;
 mod metadata;
 mod names;
+mod notes;
 mod reader;
 mod scanner;
 mod tray;
@@ -71,6 +72,10 @@ pub fn run() {
             reader::close_book,
             reader::open_audiobook,
             tray::set_now_playing,
+            notes::list_notes,
+            notes::add_note,
+            notes::update_note,
+            notes::delete_note,
             tray::show_window,
             reader::save_position,
             reader::log_session,

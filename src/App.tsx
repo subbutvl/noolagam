@@ -57,11 +57,15 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [readingId, setReadingId] = useState<number | null>(null);
+  const [readingAt, setReadingAt] = useState<string | null>(null);
   // Closed to the tray: drop the grid and reader, keep only the player.
   const [hidden, setHidden] = useState(false);
-  const openItem = useCallback((id: number, kind: string) => {
-    if (kind === "audiobook") openAudiobook(id);
-    else setReadingId(id);
+  const openItem = useCallback((id: number, kind: string, at?: string) => {
+    if (kind === "audiobook") openAudiobook(id, at);
+    else {
+      setReadingAt(at ?? null);
+      setReadingId(id);
+    }
   }, []);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -260,6 +264,7 @@ export default function App() {
         <Suspense fallback={<div className="reader" />}>
         <ReaderView
           itemId={readingId}
+          startAt={readingAt}
           onClose={() => {
             setReadingId(null);
             setRefreshKey((k) => k + 1); // read status and last opened changed

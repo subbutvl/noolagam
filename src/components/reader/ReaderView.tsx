@@ -4,9 +4,11 @@ import { isTamil } from "../Cover";
 import { EbookReader } from "./EbookReader";
 import { PdfReader, type Zoom } from "./PdfReader";
 import { ComicReader, type ComicMode } from "./ComicReader";
-import type { Location, ReaderHandle, TocEntry } from "./types";
+import type { Location, ReaderHandle, Selection, TocEntry } from "./types";
+import { COLORS, colorHex, notesApi, type Note } from "../../lib/notes";
 
-type Props = { itemId: number; onClose: () => void };
+/** startAt: open at this place instead of the saved position (a note's locator). */
+type Props = { itemId: number; startAt?: string | null; onClose: () => void };
 
 const COMIC_KEY = "comicMode";
 const loadComicMode = (): ComicMode => {
@@ -18,12 +20,15 @@ const loadComicMode = (): ComicMode => {
 };
 
 /** Full-window reader. The library stays mounted underneath, so closing is instant. */
-export function ReaderView({ itemId, onClose }: Props) {
+export function ReaderView({ itemId, startAt, onClose }: Props) {
   const [book, setBook] = useState<OpenBook | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loc, setLoc] = useState<Location | null>(null);
   const [toc, setToc] = useState<TocEntry[]>([]);
-  const [panel, setPanel] = useState<"toc" | "settings" | null>(null);
+  const [panel, setPanel] = useState<"toc" | "settings" | "notes" | null>(null);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [editing, setEditing] = useState<number | null>(null);
   const [global, setGlobal] = useState<ReaderSettings>({} as ReaderSettings);
   const [own, setOwn] = useState<ReaderSettings | null>(null);
   const [zoom, setZoom] = useState<Zoom>("width");
@@ -40,9 +45,10 @@ export function ReaderView({ itemId, onClose }: Props) {
       .then((b) => {
         if (!alive) return;
         started.current.from = b.locator;
-        setBook(b);
+        setBook(startAt ? { ...b, locator: startAt } : b);
       })
       .catch((e) => alive && setError(String(e)));
+    notesApi.list(itemId).then((n) => alive && setNotes(n)).catch(() => {});
     readerApi
       .getSettings(itemId)
       .then((s) => {
@@ -89,7 +95,8 @@ export function ReaderView({ itemId, onClose }: Props) {
       const fwd = rtl ? "ArrowLeft" : "ArrowRight";
       const back = rtl ? "ArrowRight" : "ArrowLeft";
       if (e.key === "Escape") {
-        if (panel) setPanel(null);
+        if (selection) setSelection(null);
+        else if (panel) setPanel(null);
         else close();
       } else if (e.key === fwd || e.key === "PageDown" || (e.key === " " && !e.shiftKey)) {
         e.preventDefault();
@@ -99,7 +106,7 @@ export function ReaderView({ itemId, onClose }: Props) {
         viewer.current?.prev();
       }
     },
-    [book, comic.rtl, panel, close],
+    [book, comic.rtl, panel, close, selection],
   );
   useEffect(() => {
     window.addEventListener("keydown", onKey);
@@ -122,6 +129,59 @@ export function ReaderView({ itemId, onClose }: Props) {
     const next = { ...comic, ...m };
     setComic(next);
     localStorage.setItem(COMIC_KEY, JSON.stringify(next));
+  };
+
+  const highlights = notes.filter((n) => n.kind === "highlight");
+  const bookmarkHere = loc ? notes.find((n) => n.kind === "bookmark" && n.locator === loc.locator) : undefined;
+  const toggleBookmark = async () => {
+    if (!loc) return;
+    try {
+      if (bookmarkHere) {
+        await notesApi.remove(bookmarkHere.id);
+        setNotes((ns) => ns.filter((n) => n.id !== bookmarkHere.id));
+      } else {
+        const n = await notesApi.add({ itemId, kind: "bookmark", locator: loc.locator, label: loc.label, quote: null, percent: loc.percent });
+        setNotes((ns) => sortNotes([...ns, n]));
+      }
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  const highlight = async (color: string, withNote: boolean) => {
+    const sel = selection;
+    if (!sel) return;
+    setSelection(null);
+    sel.clear();
+    const same = notes.find((n) => n.kind === "highlight" && n.locator === sel.locator);
+    if (same) {
+      updateNote(same.id, { color });
+      if (withNote) {
+        setPanel("notes");
+        setEditing(same.id);
+      }
+      return;
+    }
+    try {
+      const n = await notesApi.add({ itemId, kind: "highlight", locator: sel.locator, label: loc?.label ?? null, quote: sel.text, percent: loc?.percent ?? null, color });
+      setNotes((ns) => sortNotes([...ns, n]));
+      if (withNote) {
+        setPanel("notes");
+        setEditing(n.id);
+      }
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  const updateNote = (id: number, patch: { note?: string | null; color?: string }) => {
+    const cur = notes.find((n) => n.id === id);
+    if (!cur) return;
+    const next = { ...cur, ...patch };
+    setNotes((ns) => ns.map((n) => (n.id === id ? next : n)));
+    notesApi.update(id, next.note, next.color).catch((e) => setError(String(e)));
+  };
+  const removeNote = (id: number) => {
+    setNotes((ns) => ns.filter((n) => n.id !== id));
+    notesApi.remove(id).catch((e) => setError(String(e)));
   };
 
   const kind = !book ? null : ["cbz", "cbr"].includes(book.format) ? "comic" : book.format === "pdf" ? "pdf" : "ebook";
@@ -171,6 +231,14 @@ export function ReaderView({ itemId, onClose }: Props) {
             {book?.pages ? <PageJump pages={book.pages} onJump={(p) => viewer.current?.goTo(`page:${p}`)} /> : null}
           </div>
         )}
+        <button type="button" className="rbtn" aria-pressed={!!bookmarkHere} onClick={toggleBookmark} disabled={!loc} aria-label={bookmarkHere ? "Remove bookmark" : "Bookmark this page"}>
+          <svg width="14" height="16" viewBox="0 0 14 18" aria-hidden="true">
+            <path d="M1 1h12v16l-6-4-6 4z" fill={bookmarkHere ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+          </svg>
+        </button>
+        <button type="button" className="rbtn" aria-pressed={panel === "notes"} onClick={() => setPanel(panel === "notes" ? null : "notes")}>
+          Notes{notes.length ? ` · ${notes.length}` : ""}
+        </button>
         {toc.length > 0 && (
           <button type="button" className="rbtn" aria-pressed={panel === "toc"} onClick={() => setPanel(panel === "toc" ? null : "toc")}>
             Contents
@@ -188,7 +256,24 @@ export function ReaderView({ itemId, onClose }: Props) {
       <div className="reader-body">
         {error && <div className="reader-error">{error}</div>}
         {book && !error && kind === "ebook" && (
-          <EbookReader ref={viewer} book={book} settings={settings} onLocation={setLoc} onToc={setToc} onError={setError} onKey={onKey} />
+          <EbookReader
+            ref={viewer}
+            book={book}
+            settings={settings}
+            onLocation={setLoc}
+            onToc={setToc}
+            onError={setError}
+            onKey={onKey}
+            highlights={highlights}
+            onSelect={setSelection}
+            onShowNote={(locator) => {
+              const n = notes.find((x) => x.locator === locator);
+              if (n) {
+                setPanel("notes");
+                setEditing(n.id);
+              }
+            }}
+          />
         )}
         {book && !error && kind === "pdf" && (
           <PdfReader ref={viewer} book={book} settings={settings} zoom={zoom} onPages={setPdfPages} onLocation={setLoc} onToc={setToc} onError={setError} />
@@ -202,6 +287,75 @@ export function ReaderView({ itemId, onClose }: Props) {
           </>
         )}
 
+        {selection && kind === "ebook" && (
+          <div className="sel-pop" style={{ left: selection.x, top: Math.max(8, selection.y - 52) }} role="toolbar" aria-label="Highlight selection">
+            {COLORS.map(([name, hex, label]) => (
+              <button key={name} type="button" className="swatch" style={{ background: hex }} aria-label={`Highlight ${label.toLowerCase()}`} onClick={() => highlight(name, false)} />
+            ))}
+            <button type="button" className="rbtn" onClick={() => highlight("yellow", true)}>
+              Add note
+            </button>
+            <button
+              type="button"
+              className="rbtn"
+              onClick={() => {
+                navigator.clipboard.writeText(selection.text).catch(() => {});
+                setSelection(null);
+              }}
+            >
+              Copy
+            </button>
+          </div>
+        )}
+
+        {panel === "notes" && (
+          <aside className="reader-panel" aria-label="Notes and bookmarks">
+            <h2>Notes and bookmarks</h2>
+            {notes.length === 0 && (
+              <p className="reader-hint">
+                {kind === "ebook" ? "Select text to highlight it, or use the bookmark button to mark this page." : "Use the bookmark button to mark this page."}
+              </p>
+            )}
+            <ol className="note-list">
+              {notes.map((n) => (
+                <li key={n.id} className="note-item" style={{ borderLeftColor: n.kind === "highlight" ? colorHex(n.color) : "transparent" }}>
+                  <button
+                    type="button"
+                    className="note-go"
+                    onClick={() => {
+                      viewer.current?.goTo(n.locator);
+                    }}
+                  >
+                    {n.kind === "bookmark" ? <strong>Bookmark</strong> : <span className="note-quote">{n.quote}</span>}
+                    <span className="note-where">{[n.label, n.percent != null ? `${Math.round(n.percent * 100)}%` : null].filter(Boolean).join(" · ")}</span>
+                  </button>
+                  {editing === n.id ? (
+                    <NoteEditor
+                      note={n}
+                      onSave={(text, color) => {
+                        updateNote(n.id, { note: text, color });
+                        setEditing(null);
+                      }}
+                      onCancel={() => setEditing(null)}
+                    />
+                  ) : (
+                    <>
+                      {n.note && <p className="note-text">{n.note}</p>}
+                      <div className="note-actions">
+                        <button type="button" className="linkbtn" onClick={() => setEditing(n.id)}>
+                          {n.note ? "Edit note" : "Add note"}
+                        </button>
+                        <button type="button" className="linkbtn" onClick={() => removeNote(n.id)}>
+                          Delete
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </aside>
+        )}
         {panel === "toc" && (
           <aside className="reader-panel" aria-label="Contents">
             <h2>Contents</h2>
@@ -248,6 +402,37 @@ export function ReaderView({ itemId, onClose }: Props) {
         <span className="reader-pct">{pct != null ? `${pct}%` : ""}</span>
       </footer>
     </div>
+  );
+}
+
+const sortNotes = (ns: Note[]) => [...ns].sort((a, b) => (a.percent ?? 2) - (b.percent ?? 2) || a.createdAt - b.createdAt);
+
+export function NoteEditor({ note, onSave, onCancel }: { note: Note; onSave: (text: string | null, color: string) => void; onCancel: () => void }) {
+  const [text, setText] = useState(note.note ?? "");
+  const [color, setColor] = useState(note.color);
+  return (
+    <form
+      className="note-editor"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(text.trim() || null, color);
+      }}
+    >
+      <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder="Your note" aria-label="Note" />
+      <div className="note-actions">
+        {note.kind === "highlight" &&
+          COLORS.map(([name, hex, label]) => (
+            <button key={name} type="button" className="swatch sm" style={{ background: hex }} aria-pressed={color === name} aria-label={label} onClick={() => setColor(name)} />
+          ))}
+        <span style={{ flex: 1 }} />
+        <button type="button" className="linkbtn" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="submit" className="btn btn-primary btn-sm">
+          Save
+        </button>
+      </div>
+    </form>
   );
 }
 

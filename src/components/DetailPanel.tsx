@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, coverUrl, formatBytes, formatDuration, seriesLabel, type ItemDetail } from "../lib/api";
 import { BADGE_LABEL, Cover, isTamil } from "./Cover";
+import { colorHex, notesApi, notesAsMarkdown, type Note } from "../lib/notes";
+import { formatTime } from "../lib/player";
 
-type Props = { itemId: number; dataDir: string | undefined; refreshKey: number; onClose: () => void; onOpen: (id: number, kind: string) => void };
+type Props = { itemId: number; dataDir: string | undefined; refreshKey: number; onClose: () => void; onOpen: (id: number, kind: string, at?: string) => void };
 
 const BADGE_HELP: Record<string, string> = {
   drm: "This book is copy-protected (DRM). Noolagam lists it but can't open it.",
@@ -15,6 +17,8 @@ const BADGE_HELP: Record<string, string> = {
 export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen }: Props) {
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -23,7 +27,15 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen }: Pr
       .getItem(itemId)
       .then((d) => alive && setItem(d))
       .catch((e) => alive && setError(String(e)));
+    notesApi
+      .list(itemId)
+      .then((n) => alive && setNotes(n))
+      .catch(() => {});
+    setCopied(false);
+    const reload = () => notesApi.list(itemId).then((n) => alive && setNotes(n)).catch(() => {});
+    window.addEventListener("notes-changed", reload);
     return () => {
+      window.removeEventListener("notes-changed", reload);
       alive = false;
     };
   }, [itemId, refreshKey]);
@@ -148,6 +160,40 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen }: Pr
           Search on Google
         </button>
       </div>
+      {notes.length > 0 && (
+        <section className="detail-notes" aria-label="Notes and bookmarks">
+          <div className="detail-notes-head">
+            <h3>Notes and bookmarks · {notes.length}</h3>
+            <button
+              type="button"
+              className="linkbtn"
+              onClick={() =>
+                navigator.clipboard
+                  .writeText(notesAsMarkdown(item.title, notes))
+                  .then(() => setCopied(true))
+                  .catch((e) => setError(String(e)))
+              }
+            >
+              {copied ? "Copied" : "Copy all"}
+            </button>
+          </div>
+          <ol className="note-list">
+            {notes.map((n) => (
+              <li key={n.id} className="note-item" style={{ borderLeftColor: n.kind === "highlight" ? colorHex(n.color) : "var(--line)" }}>
+                <button type="button" className="note-go" onClick={() => onOpen(item.id, item.kind, n.locator)} title="Open here">
+                  {n.kind === "bookmark" ? <strong>Bookmark</strong> : <span className="note-quote">{n.quote}</span>}
+                  {n.note && <span className="note-text">{n.note}</span>}
+                  <span className="note-where">
+                    {[n.label, item.kind === "audiobook" ? formatTime(Number(n.locator)) : n.percent != null ? `${Math.round(n.percent * 100)}%` : null]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
       <p className="note">Double-click a book in the library to open it. Audiobooks keep playing while you browse.</p>
     </aside>
   );
