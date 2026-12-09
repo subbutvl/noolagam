@@ -19,6 +19,9 @@ export type Summary = {
   audiobooks: number;
   missing: number;
   errors: number;
+  series: number;
+  magazines: number;
+  suggestions: number;
   roots: RootInfo[];
   categories: CategoryCount[];
   dataDir: string;
@@ -55,7 +58,7 @@ export const activeFilterCount = (f: Filters) =>
 
 export type FolderRule = { id: number; folderName: string; category: string };
 
-export type View = "all" | "ebook" | "comic" | "audiobook" | "reading" | "missing";
+export type View = "all" | "ebook" | "comic" | "audiobook" | "reading" | "missing" | "series" | "magazines";
 export type Sort = "title" | "author" | "series" | "added" | "opened" | "size";
 
 export type ItemRow = {
@@ -77,6 +80,11 @@ export type ItemRow = {
   size: number;
   addedAt: number;
   rating: number | null;
+  /** Set when the row stands for a whole group (a stacked tile). */
+  groupId: number | null;
+  groupName: string | null;
+  groupType: "series" | "magazine" | null;
+  groupCount: number | null;
 };
 
 export type ListQuery = {
@@ -87,6 +95,8 @@ export type ListQuery = {
   filters: Filters;
   offset: number;
   limit: number;
+  stack?: boolean;
+  groupId?: number | null;
 };
 
 export type Page = { total: number; offset: number; items: ItemRow[] };

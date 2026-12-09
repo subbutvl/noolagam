@@ -22,13 +22,35 @@ type Props = {
   /** Double-click or Enter: open the reader. */
   onOpen: (id: number, kind: string) => void;
   onTotal: (n: number) => void;
+  /** Show each accepted group as one stacked tile. */
+  stack?: boolean;
+  /** List one group's books, in its order. */
+  groupId?: number | null;
+  onOpenGroup?: (id: number, name: string) => void;
 };
 
 /**
  * Virtualised cover grid. Only rows on screen are drawn, and rows are fetched
  * from SQLite a page at a time, so a 50,000-book library stays light.
  */
-export function LibraryGrid({ search, sort, view, categoryId, filters, layout, refreshKey, offlineRoots, dataDir, selectedId, onSelect, onOpen, onTotal }: Props) {
+export function LibraryGrid({
+  search,
+  sort,
+  view,
+  categoryId,
+  filters,
+  layout,
+  refreshKey,
+  offlineRoots,
+  dataDir,
+  selectedId,
+  onSelect,
+  onOpen,
+  onTotal,
+  stack = false,
+  groupId = null,
+  onOpenGroup,
+}: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   const [total, setTotal] = useState(0);
@@ -63,7 +85,7 @@ export function LibraryGrid({ search, sort, view, categoryId, filters, layout, r
       if (loading.current.has(page)) return;
       loading.current.add(page);
       api
-        .listItems({ search, sort, view, categoryId, filters: JSON.parse(filterKey), offset: page * PAGE, limit: PAGE })
+        .listItems({ search, sort, view, categoryId, filters: JSON.parse(filterKey), offset: page * PAGE, limit: PAGE, stack, groupId })
         .then((res) => {
           if (gen !== generation.current) return;
           setTotal(res.total);
@@ -73,7 +95,7 @@ export function LibraryGrid({ search, sort, view, categoryId, filters, layout, r
         .catch((e) => console.error(e))
         .finally(() => loading.current.delete(page));
     },
-    [search, sort, view, categoryId, filterKey, onTotal],
+    [search, sort, view, categoryId, filterKey, onTotal, stack, groupId],
   );
 
   // New query: start over from the first page.
@@ -83,7 +105,7 @@ export function LibraryGrid({ search, sort, view, categoryId, filters, layout, r
     setPages(new Map());
     scrollRef.current?.scrollTo({ top: 0 });
     loadPage(0, generation.current);
-  }, [search, sort, view, categoryId, filterKey, loadPage]);
+  }, [search, sort, view, categoryId, filterKey, loadPage, stack, groupId]);
 
   // Refresh (scan progress): reload the pages in view, keep the scroll position.
   const firstRun = useRef(true);
@@ -140,6 +162,28 @@ export function LibraryGrid({ search, sort, view, categoryId, filters, layout, r
               return <div key={row.key} className="list-row skeleton" role="row" aria-busy="true" style={{ top: row.start }} />;
             }
             const badges = item.badges.split(",").filter(Boolean);
+            if (item.groupId != null) {
+              return (
+                <button
+                  key={row.key}
+                  type="button"
+                  role="row"
+                  className="list-row group-row"
+                  style={{ top: row.start }}
+                  onClick={() => onOpenGroup?.(item.groupId!, item.groupName ?? "")}
+                >
+                  <span role="gridcell" className="list-title" lang={isTamil(item.groupName ?? "") ? "ta" : undefined}>
+                    ▤ {item.groupName}
+                  </span>
+                  <span role="gridcell" className="list-dim">{item.authors || "—"}</span>
+                  <span role="gridcell" className="list-dim">{item.groupType === "magazine" ? "Magazine" : "Series"}</span>
+                  <span role="gridcell" className="list-dim">{item.groupCount} books</span>
+                  <span role="gridcell" />
+                  <span role="gridcell" />
+                  <span role="gridcell" />
+                </button>
+              );
+            }
             return (
               <button
                 key={row.key}
@@ -196,6 +240,31 @@ export function LibraryGrid({ search, sort, view, categoryId, filters, layout, r
                   <div key={c} className="tile tile-skeleton" role="gridcell" aria-busy="true">
                     <div className="cover" />
                   </div>
+                );
+              }
+              if (item.groupId != null) {
+                return (
+                  <button
+                    key={`g${item.groupId}`}
+                    type="button"
+                    role="gridcell"
+                    className="tile tile-group"
+                    aria-label={`${item.groupName}, ${item.groupType === "magazine" ? "magazine" : "series"} of ${item.groupCount}`}
+                    onClick={() => onOpenGroup?.(item.groupId!, item.groupName ?? "")}
+                  >
+                    <div className="stack">
+                      <span className="stack-sheet s2" aria-hidden="true" />
+                      <span className="stack-sheet s1" aria-hidden="true" />
+                      <Cover item={{ ...item, title: item.groupName ?? item.title }} src={coverUrl(dataDir, item.cover)} offline={isOffline(item)} />
+                      <span className="stack-count">{item.groupCount}</span>
+                    </div>
+                    <div className="tile-title" lang={isTamil(item.groupName ?? "") ? "ta" : undefined}>
+                      {item.groupName}
+                    </div>
+                    <div className="tile-sub">
+                      {item.groupType === "magazine" ? "Magazine" : "Series"} · {item.groupCount} {item.groupType === "magazine" ? "issues" : "books"}
+                    </div>
+                  </button>
                 );
               }
               return (

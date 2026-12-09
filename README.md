@@ -36,7 +36,8 @@ utilities for heavy one-off jobs such as cover thumbnails.
 | Audiobook player: M4B chapters, skip, 0.75–2× speed, sleep timer, resume | Done |
 | Tray icon, close-to-tray, Windows media keys and media flyout | Done |
 | Highlights in four colours, notes, bookmarks (ebooks, PDFs, comics, audiobooks) | Done |
-| Series groups and duplicate finder | Next |
+| Series and magazine groups: suggestions to review, stacked tiles, reorder, merge, split | Done |
+| Duplicate finder (Recycle Bin only), movie and TV adaptations | Next |
 | Readers, groups, duplicates, linking, backup | Later phases |
 
 ## Requirements (Windows)
