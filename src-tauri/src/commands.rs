@@ -1,0 +1,557 @@
+//! Commands the React UI calls through `invoke`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+
+use rusqlite::{params, params_from_iter, Connection};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, State};
+
+use crate::db;
+use crate::error::{Error, Result};
+use crate::scanner::{self, ScanControl};
+use crate::volume;
+
+pub struct AppState {
+    pub db: Mutex<Connection>,
+    pub db_path: PathBuf,
+    pub data_dir: PathBuf,
+    pub scan: Arc<ScanControl>,
+}
+
+impl AppState {
+    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        // A panic while holding the lock must not brick the app.
+        self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+// ---------- Library roots ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RootInfo {
+    pub id: i64,
+    pub path: String,
+    pub label: Option<String>,
+    pub volume_label: Option<String>,
+    pub online: bool,
+    pub last_scan_at: Option<i64>,
+    pub file_count: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub total: i64,
+    pub ebooks: i64,
+    pub comics: i64,
+    pub audiobooks: i64,
+    pub missing: i64,
+    pub errors: i64,
+    pub roots: Vec<RootInfo>,
+    pub data_dir: String,
+    pub schema_version: i64,
+}
+
+fn list_roots(conn: &Connection) -> Result<Vec<RootInfo>> {
+    let mut stmt = conn.prepare(
+        "SELECT r.id, r.path, r.label, r.volume_label, r.last_scan_at,
+                (SELECT count(*) FROM files f WHERE f.root_id = r.id)
+         FROM library_roots r ORDER BY r.label COLLATE NOCASE, r.path",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(RootInfo {
+                id: r.get(0)?,
+                path: r.get(1)?,
+                label: r.get(2)?,
+                volume_label: r.get(3)?,
+                last_scan_at: r.get(4)?,
+                file_count: r.get(5)?,
+                online: false,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut out = Vec::with_capacity(rows.len());
+    for mut root in rows {
+        // Also follows a drive that came back under another letter.
+        if let Some(p) = scanner::resolve_root_path(conn, root.id)? {
+            root.online = true;
+            root.path = p.to_string_lossy().into_owned();
+        }
+        out.push(root);
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn library_summary(state: State<'_, AppState>) -> Result<Summary> {
+    let conn = state.conn();
+    let count = |sql: &str| -> Result<i64> { Ok(conn.query_row(sql, [], |r| r.get(0))?) };
+    Ok(Summary {
+        total: count("SELECT count(*) FROM items")?,
+        ebooks: count("SELECT count(*) FROM items WHERE kind IN ('ebook', 'magazine_issue')")?,
+        comics: count("SELECT count(*) FROM items WHERE kind = 'comic'")?,
+        audiobooks: count("SELECT count(*) FROM items WHERE kind = 'audiobook'")?,
+        missing: count(
+            "SELECT count(*) FROM items i WHERE NOT EXISTS (
+               SELECT 1 FROM item_files x JOIN files f ON f.id = x.file_id
+               WHERE x.item_id = i.id AND f.status <> 'missing')",
+        )?,
+        errors: count("SELECT count(*) FROM files WHERE status = 'error'")?,
+        roots: list_roots(&conn)?,
+        data_dir: state.data_dir.to_string_lossy().into_owned(),
+        schema_version: db::SCHEMA_VERSION,
+    })
+}
+
+fn norm(p: &str) -> String {
+    let s = p.trim().replace('/', "\\");
+    let s = s.trim_end_matches('\\').to_string();
+    // Keep "E:\" for a whole drive.
+    if s.len() == 2 && s.ends_with(':') {
+        format!("{s}\\")
+    } else {
+        s
+    }
+}
+
+fn is_inside(child: &str, parent: &str) -> bool {
+    let (c, p) = (child.to_lowercase(), parent.to_lowercase());
+    let p = p.trim_end_matches('\\');
+    c == p || c.starts_with(&format!("{p}\\"))
+}
+
+/// Add a library root. A folder inside an existing root is refused; existing
+/// roots inside the new one are merged into it so nothing is scanned twice.
+#[tauri::command]
+pub fn add_root(state: State<'_, AppState>, path: String) -> Result<RootInfo> {
+    let path = norm(&path);
+    if !Path::new(&path).is_dir() {
+        return Err(Error::msg(format!("Folder not found: {path}")));
+    }
+    let mut conn = state.conn();
+    let existing: Vec<(i64, String)> = conn
+        .prepare("SELECT id, path FROM library_roots")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    if let Some((_, p)) = existing.iter().find(|(_, p)| is_inside(&path, p)) {
+        return Err(Error::msg(format!("Already in your library as part of {p}")));
+    }
+
+    let vol = volume::volume_info(Path::new(&path));
+    let rel = volume::split_volume(Path::new(&path)).map(|(_, r)| r);
+    let label = Path::new(&path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .or_else(|| vol.as_ref().map(|v| v.label.clone()).filter(|l| !l.is_empty()))
+        .unwrap_or_else(|| path.clone());
+
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT INTO library_roots (path, label, volume_serial, volume_label, volume_rel_path, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            path,
+            label,
+            vol.as_ref().map(|v| v.serial as i64),
+            vol.as_ref().map(|v| v.label.clone()),
+            rel,
+            db::now()
+        ],
+    )?;
+    let new_id = tx.last_insert_rowid();
+    for (child_id, child_path) in existing.iter().filter(|(_, p)| is_inside(p, &path)) {
+        let prefix = child_path[path.trim_end_matches('\\').len()..].trim_start_matches('\\');
+        tx.execute(
+            "UPDATE files SET root_id = ?1, rel_path = ?2 || '\\' || rel_path WHERE root_id = ?3",
+            params![new_id, prefix, child_id],
+        )?;
+        tx.execute(
+            "UPDATE exclude_rules SET root_id = ?1 WHERE root_id = ?2",
+            params![new_id, child_id],
+        )?;
+        tx.execute("DELETE FROM library_roots WHERE id = ?1", [child_id])?;
+    }
+    tx.commit()?;
+    list_roots(&conn)?
+        .into_iter()
+        .find(|r| r.id == new_id)
+        .ok_or_else(|| Error::msg("root vanished"))
+}
+
+/// Remove a root from the library. Book files are never touched; the
+/// library forgets the root's files and any item left with no files.
+#[tauri::command]
+pub fn remove_root(state: State<'_, AppState>, id: i64) -> Result<()> {
+    if state.scan.running.load(Ordering::Relaxed) {
+        return Err(Error::msg("Wait for the scan to finish first."));
+    }
+    let mut conn = state.conn();
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM library_roots WHERE id = ?1", [id])?;
+    tx.execute(
+        "DELETE FROM items_fts WHERE rowid IN (
+           SELECT id FROM items WHERE NOT EXISTS (SELECT 1 FROM item_files WHERE item_id = items.id))",
+        [],
+    )?;
+    tx.execute(
+        "DELETE FROM items WHERE NOT EXISTS (SELECT 1 FROM item_files WHERE item_id = items.id)",
+        [],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+// ---------- Scanning ----------
+
+#[tauri::command]
+pub fn start_scan(app: AppHandle, state: State<'_, AppState>, root_ids: Vec<i64>) -> Result<bool> {
+    if state.scan.running.swap(true, Ordering::SeqCst) {
+        return Ok(false); // already running
+    }
+    state.scan.cancel.store(false, Ordering::SeqCst);
+    let ctl = state.scan.clone();
+    let db_path = state.db_path.clone();
+    std::thread::Builder::new()
+        .name("noolagam-scan".into())
+        .spawn(move || {
+            let emit = |p: &scanner::Progress| {
+                let _ = app.emit("scan-progress", p);
+            };
+            let result = scanner::run(&db_path, &root_ids, &ctl, &emit);
+            ctl.running.store(false, Ordering::SeqCst);
+            let _ = app.emit(
+                "scan-finished",
+                result.err().map(|e| e.to_string()),
+            );
+        })?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn cancel_scan(state: State<'_, AppState>) {
+    state.scan.cancel.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn scan_running(state: State<'_, AppState>) -> bool {
+    state.scan.running.load(Ordering::SeqCst)
+}
+
+// ---------- Items ----------
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ListQuery {
+    pub search: String,
+    /// title | author | added | opened | size
+    pub sort: String,
+    /// all | ebook | comic | audiobook | missing | reading
+    pub view: String,
+    pub offset: i64,
+    pub limit: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemRow {
+    pub id: i64,
+    pub kind: String,
+    pub title: String,
+    pub authors: String,
+    pub format: String,
+    pub status: String,
+    pub root_id: Option<i64>,
+    pub read_status: String,
+    pub language: Option<String>,
+    pub badges: String,
+    pub fingerprint: Option<String>,
+    pub tracks: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    pub total: i64,
+    pub offset: i64,
+    pub items: Vec<ItemRow>,
+}
+
+/// Turn what the user typed into an FTS5 query. Trigram search needs three or
+/// more characters per word; shorter words fall back to a title LIKE.
+fn search_clauses(search: &str) -> (Vec<String>, Vec<String>) {
+    let mut sql = Vec::new();
+    let mut args = Vec::new();
+    let mut fts_terms = Vec::new();
+    for word in search.split_whitespace() {
+        if word.chars().count() >= 3 {
+            fts_terms.push(format!("\"{}\"", word.replace('"', "\"\"")));
+        } else {
+            sql.push("i.title LIKE ? ESCAPE '\\'".to_string());
+            let esc = word.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+            args.push(format!("%{esc}%"));
+        }
+    }
+    if !fts_terms.is_empty() {
+        sql.insert(0, "i.id IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?)".into());
+        args.insert(0, fts_terms.join(" "));
+    }
+    (sql, args)
+}
+
+#[tauri::command]
+pub fn list_items(state: State<'_, AppState>, query: ListQuery) -> Result<Page> {
+    let conn = state.conn();
+    let (mut wheres, args) = search_clauses(&query.search);
+    match query.view.as_str() {
+        "ebook" => wheres.push("i.kind IN ('ebook', 'magazine_issue')".into()),
+        "comic" => wheres.push("i.kind = 'comic'".into()),
+        "audiobook" => wheres.push("i.kind = 'audiobook'".into()),
+        "reading" => wheres.push("i.read_status = 'reading'".into()),
+        "missing" => wheres.push(
+            "NOT EXISTS (SELECT 1 FROM item_files x JOIN files f ON f.id = x.file_id
+                         WHERE x.item_id = i.id AND f.status <> 'missing')"
+                .into(),
+        ),
+        _ => {}
+    }
+    let where_sql = if wheres.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", wheres.join(" AND "))
+    };
+    let order = match query.sort.as_str() {
+        "author" => "author_sort IS NULL, author_sort COLLATE NOCASE, i.sort_title COLLATE NOCASE",
+        "added" => "i.added_at DESC, i.id DESC",
+        "opened" => "i.last_opened_at IS NULL, i.last_opened_at DESC, i.sort_title COLLATE NOCASE",
+        "size" => "size DESC",
+        _ => "i.sort_title COLLATE NOCASE, i.id",
+    };
+    let total: i64 = conn.query_row(
+        &format!("SELECT count(*) FROM items i {where_sql}"),
+        params_from_iter(args.iter()),
+        |r| r.get(0),
+    )?;
+    let limit = query.limit.clamp(1, 1000);
+    let offset = query.offset.max(0);
+    let sql = format!(
+        "SELECT i.id, i.kind, i.title,
+                COALESCE((SELECT group_concat(p.name, ', ') FROM item_people ip
+                          JOIN people p ON p.id = ip.person_id
+                          WHERE ip.item_id = i.id AND ip.role = 'author'), '') AS authors,
+                (SELECT min(p.sort_name) FROM item_people ip JOIN people p ON p.id = ip.person_id
+                 WHERE ip.item_id = i.id AND ip.role = 'author') AS author_sort,
+                f.format, f.status, f.root_id, f.sample_hash,
+                i.read_status, i.language, i.badges,
+                (SELECT count(*) FROM item_files WHERE item_id = i.id) AS tracks,
+                (SELECT COALESCE(sum(ff.size), 0) FROM item_files x JOIN files ff ON ff.id = x.file_id
+                 WHERE x.item_id = i.id) AS size
+         FROM items i
+         LEFT JOIN files f ON f.id = (SELECT file_id FROM item_files WHERE item_id = i.id
+                                      ORDER BY track_no LIMIT 1)
+         {where_sql}
+         ORDER BY {order}
+         LIMIT {limit} OFFSET {offset}"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let items = stmt
+        .query_map(params_from_iter(args.iter()), |r| {
+            Ok(ItemRow {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                title: r.get(2)?,
+                authors: r.get(3)?,
+                format: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                status: r.get::<_, Option<String>>(6)?.unwrap_or_else(|| "missing".into()),
+                root_id: r.get(7)?,
+                fingerprint: r.get(8)?,
+                read_status: r.get(9)?,
+                language: r.get(10)?,
+                badges: r.get(11)?,
+                tracks: r.get(12)?,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(Page { total, offset, items })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileInfo {
+    pub id: i64,
+    pub path: String,
+    pub size: i64,
+    pub format: String,
+    pub status: String,
+    pub error: Option<String>,
+    pub track_no: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemDetail {
+    pub id: i64,
+    pub kind: String,
+    pub title: String,
+    pub authors: Vec<String>,
+    pub language: Option<String>,
+    pub description: Option<String>,
+    pub read_status: String,
+    pub rating: Option<i64>,
+    pub added_at: i64,
+    pub files: Vec<FileInfo>,
+}
+
+#[tauri::command]
+pub fn get_item(state: State<'_, AppState>, id: i64) -> Result<ItemDetail> {
+    let conn = state.conn();
+    let mut d: ItemDetail = conn.query_row(
+        "SELECT id, kind, title, language, description, read_status, rating, added_at
+         FROM items WHERE id = ?1",
+        [id],
+        |r| {
+            Ok(ItemDetail {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                title: r.get(2)?,
+                language: r.get(3)?,
+                description: r.get(4)?,
+                read_status: r.get(5)?,
+                rating: r.get(6)?,
+                added_at: r.get(7)?,
+                authors: vec![],
+                files: vec![],
+            })
+        },
+    )?;
+    d.authors = conn
+        .prepare(
+            "SELECT p.name FROM item_people ip JOIN people p ON p.id = ip.person_id
+             WHERE ip.item_id = ?1 AND ip.role = 'author' ORDER BY ip.position",
+        )?
+        .query_map([id], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    let rows: Vec<(i64, i64, String, i64, String, String, Option<String>, i64)> = conn
+        .prepare(
+            "SELECT f.id, f.root_id, f.rel_path, f.size, f.format, f.status, f.error, x.track_no
+             FROM item_files x JOIN files f ON f.id = x.file_id
+             WHERE x.item_id = ?1 ORDER BY x.track_no",
+        )?
+        .query_map([id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+    for (fid, root_id, rel, size, format, status, error, track_no) in rows {
+        let root: String = conn.query_row(
+            "SELECT path FROM library_roots WHERE id = ?1",
+            [root_id],
+            |r| r.get(0),
+        )?;
+        d.files.push(FileInfo {
+            id: fid,
+            path: Path::new(&root).join(rel).to_string_lossy().into_owned(),
+            size,
+            format,
+            status,
+            error,
+            track_no,
+        });
+    }
+    Ok(d)
+}
+
+#[tauri::command]
+pub fn reveal_file(state: State<'_, AppState>, file_id: i64) -> Result<()> {
+    let (root, rel): (String, String) = state.conn().query_row(
+        "SELECT r.path, f.rel_path FROM files f JOIN library_roots r ON r.id = f.root_id WHERE f.id = ?1",
+        [file_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let p = Path::new(&root).join(rel);
+    if !p.exists() {
+        return Err(Error::msg("The file is not available. Is its drive connected?"));
+    }
+    tauri_plugin_opener::reveal_item_in_dir(p).map_err(|e| Error::msg(e.to_string()))
+}
+
+// ---------- Settings ----------
+
+const SETTING_KEYS: &[&str] = &["theme", "ui_font", "ui_text_size", "grid_density", "sort", "view_mode"];
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> Result<HashMap<String, String>> {
+    let conn = state.conn();
+    let mut stmt = conn.prepare("SELECT key, value FROM settings")?;
+    let map = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    Ok(map)
+}
+
+#[tauri::command]
+pub fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Result<()> {
+    if !SETTING_KEYS.contains(&key.as_str()) {
+        return Err(Error::msg(format!("Unknown setting: {key}")));
+    }
+    state.conn().execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_excludes(state: State<'_, AppState>) -> Result<Vec<(i64, Option<i64>, String)>> {
+    let conn = state.conn();
+    let mut stmt = conn.prepare("SELECT id, root_id, pattern FROM exclude_rules ORDER BY id")?;
+    let v = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    Ok(v)
+}
+
+#[tauri::command]
+pub fn add_exclude(state: State<'_, AppState>, pattern: String) -> Result<()> {
+    let pattern = pattern.trim();
+    if pattern.is_empty() {
+        return Err(Error::msg("Pattern is empty"));
+    }
+    state
+        .conn()
+        .execute("INSERT INTO exclude_rules (root_id, pattern) VALUES (NULL, ?1)", [pattern])?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn remove_exclude(state: State<'_, AppState>, id: i64) -> Result<()> {
+    state.conn().execute("DELETE FROM exclude_rules WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nesting_rules() {
+        assert!(is_inside(r"E:\Books\Tamil", r"E:\Books"));
+        assert!(is_inside(r"e:\books", r"E:\Books"));
+        assert!(!is_inside(r"E:\Books2", r"E:\Books"));
+        assert!(is_inside(r"E:\Books", r"E:\"));
+        assert_eq!(norm("E:"), r"E:\");
+        assert_eq!(norm(r"E:\Books\"), r"E:\Books");
+    }
+
+    #[test]
+    fn search_split() {
+        let (sql, args) = search_clauses("Ponni ab");
+        assert_eq!(sql.len(), 2);
+        assert_eq!(args[0], "\"Ponni\"");
+        assert_eq!(args[1], "%ab%");
+    }
+}
