@@ -40,7 +40,9 @@ utilities for heavy one-off jobs such as cover thumbnails.
 | Duplicate finder: exact (full hash) and likely (title and author), delete to Recycle Bin only | Done |
 | Movie and TV adaptations (manual), star rating, read status | Done |
 | Read and listen together (linked ebook and audiobook, paired bookmarks) | Done |
-| Backup and reading reports | Next |
+| Local backup, restore and automatic backups | Done |
+| Reading and listening reports | Next |
+| Google Drive backup | Later |
 | Readers, groups, duplicates, linking, backup | Later phases |
 
 ## Requirements (Windows)

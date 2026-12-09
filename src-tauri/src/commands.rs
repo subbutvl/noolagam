@@ -274,6 +274,12 @@ pub fn spawn_scan(
             let emit = |p: &scanner::Progress| {
                 let _ = app.emit("scan-progress", p);
             };
+            // A safety copy before the scan changes anything.
+            if let Ok(conn) = db::open(&db_path) {
+                if let Err(e) = crate::backup::auto(&conn, &data_dir, "scan", false) {
+                    eprintln!("automatic backup failed: {e}");
+                }
+            }
             let mut result = scanner::run(&db_path, &root_ids, &ctl, &emit);
             // Suggest series and magazine groups from what the scan found.
             if result.is_ok() {

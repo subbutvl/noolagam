@@ -522,3 +522,8 @@ button.list-row[aria-selected="true"] { background: var(--accentTint); }
 .link-results { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; }
 .link-results button { width: 100%; text-align: left; border: 0; background: none; font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 6px; cursor: pointer; color: inherit; }
 .link-results button:hover { background: var(--chip); }
+
+/* ---------- Backup ---------- */
+.sub-h { margin: 14px 0 2px; font-size: 14px; }
+.backup-list { list-style: none; margin: 0; padding: 0; }
+.backup-list .row { gap: 10px; }

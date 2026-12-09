@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, nf, type FolderRule, type Summary } from "../lib/api";
 import type { Appearance } from "../lib/appearance";
+import { BackupSection } from "./BackupSection";
 
 type Props = {
   summary: Summary | null;
@@ -269,9 +270,11 @@ export function SettingsView({ summary, appearance, onAppearance, onChanged, sca
         </div>
       </section>
 
+      <BackupSection scanning={scanning} />
+
       <section className="card" aria-labelledby="s-about">
         <h2 id="s-about">About</h2>
-        <p>Noolagam 0.1.0 · phase 1 foundation</p>
+        <p>Noolagam 0.1.0</p>
         <div className="row">
           <div className="grow">Database and covers</div>
           <code className="path">{summary?.dataDir}</code>
