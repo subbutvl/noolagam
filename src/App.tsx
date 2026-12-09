@@ -1,9 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, nf, onLibraryUpdated, onScanFinished, onScanProgress, type ScanProgress, type Sort, type Summary } from "./lib/api";
+import {
+  activeFilterCount,
+  api,
+  nf,
+  NO_FILTERS,
+  onDrivesChanged,
+  onLibraryUpdated,
+  onScanFinished,
+  onScanProgress,
+  onScanStarted,
+  type Filters,
+  type ScanProgress,
+  type Sort,
+  type Summary,
+} from "./lib/api";
 import { useAppearance } from "./lib/appearance";
 import { Sidebar, type Screen } from "./components/Sidebar";
-import { TopBar } from "./components/TopBar";
+import { TopBar, type Layout } from "./components/TopBar";
+import { FilterBar } from "./components/FilterBar";
 import { ScanBanner } from "./components/ScanBanner";
 import { LibraryGrid } from "./components/LibraryGrid";
 import { DetailPanel } from "./components/DetailPanel";
@@ -24,6 +39,13 @@ export default function App() {
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>("title");
+  const [layout, setLayoutState] = useState<Layout>(() => (localStorage.getItem("layout") === "list" ? "list" : "grid"));
+  const setLayout = (l: Layout) => {
+    localStorage.setItem("layout", l);
+    setLayoutState(l);
+  };
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
@@ -61,6 +83,12 @@ export default function App() {
         }
       }),
       onLibraryUpdated(() => setRefreshKey((k) => k + 1)),
+      // A scan can also start by itself when a library drive is plugged in.
+      onScanStarted(() => setScanning(true)),
+      onDrivesChanged(() => {
+        loadSummary();
+        setRefreshKey((k) => k + 1);
+      }),
       onScanFinished((err) => {
         setScanning(false);
         if (err) setError(err);
@@ -99,6 +127,17 @@ export default function App() {
     () => new Set((summary?.roots ?? []).filter((r) => !r.online).map((r) => r.id)),
     [summary],
   );
+  // The availability filter needs to know which drives are offline right now.
+  const queryFilters = useMemo(() => ({ ...filters, offlineRoots: [...offlineRoots] }), [filters, offlineRoots]);
+  const filterCount = activeFilterCount(filters);
+  const viewTitle =
+    screen.kind === "library"
+      ? screen.category
+        ? screen.category.kind === "tag"
+          ? `#${screen.category.name}`
+          : screen.category.name
+        : VIEW_TITLES[screen.view]
+      : "";
   const onTotal = useCallback((n: number) => setTotal(n), []);
   const noRoots = summary !== null && summary.roots.length === 0;
 
@@ -119,9 +158,17 @@ export default function App() {
             onSearch={setSearchInput}
             sort={sort}
             onSort={setSort}
+            layout={layout}
+            onLayout={setLayout}
+            filtersOpen={filtersOpen}
+            filterCount={filterCount}
+            onToggleFilters={() => setFiltersOpen((o) => !o)}
             scanning={scanning}
             onRescan={() => startScan()}
           />
+        )}
+        {screen.kind === "library" && filtersOpen && (
+          <FilterBar filters={filters} onChange={setFilters} hasOffline={offlineRoots.size > 0} />
         )}
         <ScanBanner progress={progress} scanning={scanning} onCancel={() => api.cancelScan()} />
         {error && (
@@ -159,15 +206,25 @@ export default function App() {
             </div>
           ) : (
             <>
-              <section className="library" aria-label={VIEW_TITLES[screen.view]}>
+              <section className="library" aria-label={viewTitle}>
                 <div className="library-head">
-                  <h1>{VIEW_TITLES[screen.view]}</h1>
-                  <span className="count">{nf.format(total)} items</span>
+                  <h1>{viewTitle}</h1>
+                  <span className="count">
+                    {nf.format(total)} items{filterCount ? " (filtered)" : ""}
+                  </span>
+                  {filterCount > 0 && (
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFilters(NO_FILTERS)}>
+                      Clear filters
+                    </button>
+                  )}
                 </div>
                 <LibraryGrid
                   search={search}
                   sort={sort}
                   view={screen.view}
+                  categoryId={screen.category?.id ?? null}
+                  filters={queryFilters}
+                  layout={layout}
                   refreshKey={refreshKey}
                   offlineRoots={offlineRoots}
                   dataDir={summary?.dataDir}

@@ -9,6 +9,7 @@ use rusqlite::{params, params_from_iter, Connection};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
+use crate::catalog;
 use crate::db;
 use crate::error::{Error, Result};
 use crate::extract;
@@ -53,8 +54,35 @@ pub struct Summary {
     pub missing: i64,
     pub errors: i64,
     pub roots: Vec<RootInfo>,
+    pub categories: Vec<CategoryCount>,
     pub data_dir: String,
     pub schema_version: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryCount {
+    pub id: i64,
+    pub name: String,
+    /// category | tag
+    pub kind: String,
+    pub count: i64,
+}
+
+fn list_categories(conn: &Connection) -> Result<Vec<CategoryCount>> {
+    let mut stmt = conn.prepare(
+        "SELECT c.id, c.name, c.kind, count(ic.item_id) AS n
+         FROM categories c LEFT JOIN item_categories ic ON ic.category_id = c.id
+         GROUP BY c.id
+         HAVING c.kind = 'category' OR n > 0
+         ORDER BY c.kind, c.sort_order, c.name COLLATE NOCASE",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(CategoryCount { id: r.get(0)?, name: r.get(1)?, kind: r.get(2)?, count: r.get(3)? })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
 }
 
 fn list_roots(conn: &Connection) -> Result<Vec<RootInfo>> {
@@ -104,6 +132,7 @@ pub fn library_summary(state: State<'_, AppState>) -> Result<Summary> {
         )?,
         errors: count("SELECT count(*) FROM files WHERE status = 'error'")?,
         roots: list_roots(&conn)?,
+        categories: list_categories(&conn)?,
         data_dir: state.data_dir.to_string_lossy().into_owned(),
         schema_version: db::SCHEMA_VERSION,
     })
@@ -211,13 +240,23 @@ pub fn remove_root(state: State<'_, AppState>, id: i64) -> Result<()> {
 
 #[tauri::command]
 pub fn start_scan(app: AppHandle, state: State<'_, AppState>, root_ids: Vec<i64>) -> Result<bool> {
-    if state.scan.running.swap(true, Ordering::SeqCst) {
+    spawn_scan(app, state.scan.clone(), state.db_path.clone(), state.data_dir.clone(), root_ids)
+}
+
+/// Scan in the background, then make covers. Returns false if a scan is
+/// already running. Also used when a library drive is plugged in.
+pub fn spawn_scan(
+    app: AppHandle,
+    ctl: Arc<ScanControl>,
+    db_path: PathBuf,
+    data_dir: PathBuf,
+    root_ids: Vec<i64>,
+) -> Result<bool> {
+    if ctl.running.swap(true, Ordering::SeqCst) {
         return Ok(false); // already running
     }
-    state.scan.cancel.store(false, Ordering::SeqCst);
-    let ctl = state.scan.clone();
-    let db_path = state.db_path.clone();
-    let data_dir = state.data_dir.clone();
+    ctl.cancel.store(false, Ordering::SeqCst);
+    let _ = app.emit("scan-started", ());
     std::thread::Builder::new()
         .name("noolagam-scan".into())
         .spawn(move || {
@@ -233,10 +272,7 @@ pub fn start_scan(app: AppHandle, state: State<'_, AppState>, root_ids: Vec<i64>
                 result = extract::run(&db_path, &data_dir, &ctl, &emit, &on_batch);
             }
             ctl.running.store(false, Ordering::SeqCst);
-            let _ = app.emit(
-                "scan-finished",
-                result.err().map(|e| e.to_string()),
-            );
+            let _ = app.emit("scan-finished", result.err().map(|e| e.to_string()));
         })?;
     Ok(true)
 }
@@ -263,7 +299,95 @@ pub struct ListQuery {
     pub view: String,
     pub offset: i64,
     pub limit: i64,
+    /// A category or tag from the sidebar.
+    pub category_id: Option<i64>,
+    pub filters: Filters,
 }
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Filters {
+    /// epub, pdf, azw3, cbz, cbr, mp3, m4a, m4b
+    pub formats: Vec<String>,
+    /// "" | ta | en | other
+    pub language: String,
+    /// unread | reading | finished
+    pub read_status: Vec<String>,
+    pub min_rating: Option<i64>,
+    /// drm | legacy_tamil | image_only | error
+    pub badges: Vec<String>,
+    /// "" | available | offline | missing
+    pub availability: String,
+    /// Roots the UI shows as offline, for the availability filter.
+    pub offline_roots: Vec<i64>,
+}
+
+const FORMATS: &[&str] = &["epub", "pdf", "azw3", "mobi", "cbz", "cbr", "mp3", "m4a", "m4b"];
+const BADGES: &[&str] = &["drm", "legacy_tamil", "image_only", "error"];
+const READ: &[&str] = &["unread", "reading", "finished"];
+// COALESCE so a book with no language is "not Tamil" rather than NULL.
+const TAMIL_SQL: &str = "(COALESCE(i.language, '') IN ('ta', 'tam') OR COALESCE(i.language, '') LIKE 'ta-%'
+    OR i.id IN (SELECT ic.item_id FROM item_categories ic JOIN categories c ON c.id = ic.category_id
+                WHERE c.kind = 'category' AND c.name = 'Tamil'))";
+
+/// Filter values are checked against fixed lists, so they can go in the SQL as is.
+fn filter_clauses(f: &Filters, wheres: &mut Vec<String>) {
+    let pick = |vals: &[String], allowed: &[&str]| -> Vec<String> {
+        vals.iter()
+            .map(|v| v.to_lowercase())
+            .filter(|v| allowed.contains(&v.as_str()))
+            .map(|v| format!("'{v}'"))
+            .collect()
+    };
+    let formats = pick(&f.formats, FORMATS);
+    if !formats.is_empty() {
+        wheres.push(format!(
+            "EXISTS (SELECT 1 FROM item_files x JOIN files ff ON ff.id = x.file_id
+                     WHERE x.item_id = i.id AND ff.format IN ({}))",
+            formats.join(", ")
+        ));
+    }
+    match f.language.as_str() {
+        "ta" => wheres.push(TAMIL_SQL.into()),
+        "en" => wheres.push(format!("i.language LIKE 'en%' AND NOT {TAMIL_SQL}")),
+        "other" => wheres.push(format!(
+            "(i.language IS NULL OR i.language NOT LIKE 'en%') AND NOT {TAMIL_SQL}"
+        )),
+        _ => {}
+    }
+    let read = pick(&f.read_status, READ);
+    if !read.is_empty() {
+        wheres.push(format!("i.read_status IN ({})", read.join(", ")));
+    }
+    if let Some(r) = f.min_rating.filter(|r| (1..=5).contains(r)) {
+        wheres.push(format!("i.rating >= {r}"));
+    }
+    let badges: Vec<String> = pick(&f.badges, BADGES)
+        .iter()
+        .map(|b| format!("(',' || i.badges || ',') LIKE '%,{},%'", b.trim_matches('\'')))
+        .collect();
+    if !badges.is_empty() {
+        wheres.push(format!("({})", badges.join(" OR ")));
+    }
+    let offline = f.offline_roots.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(", ");
+    let not_offline = if offline.is_empty() { String::new() } else { format!(" AND ff.root_id NOT IN ({offline})") };
+    match f.availability.as_str() {
+        "available" => wheres.push(format!(
+            "EXISTS (SELECT 1 FROM item_files x JOIN files ff ON ff.id = x.file_id
+                     WHERE x.item_id = i.id AND ff.status <> 'missing'{not_offline})"
+        )),
+        "offline" if !offline.is_empty() => wheres.push(format!(
+            "EXISTS (SELECT 1 FROM item_files x JOIN files ff ON ff.id = x.file_id
+                     WHERE x.item_id = i.id AND ff.root_id IN ({offline}))"
+        )),
+        "offline" => wheres.push("0".into()),
+        "missing" => wheres.push(MISSING_SQL.into()),
+        _ => {}
+    }
+}
+
+const MISSING_SQL: &str = "NOT EXISTS (SELECT 1 FROM item_files x JOIN files f ON f.id = x.file_id
+                         WHERE x.item_id = i.id AND f.status <> 'missing')";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -283,6 +407,9 @@ pub struct ItemRow {
     pub cover: Option<String>,
     pub series: Option<String>,
     pub series_index: Option<f64>,
+    pub size: i64,
+    pub added_at: i64,
+    pub rating: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -324,13 +451,13 @@ pub fn list_items(state: State<'_, AppState>, query: ListQuery) -> Result<Page> 
         "comic" => wheres.push("i.kind = 'comic'".into()),
         "audiobook" => wheres.push("i.kind = 'audiobook'".into()),
         "reading" => wheres.push("i.read_status = 'reading'".into()),
-        "missing" => wheres.push(
-            "NOT EXISTS (SELECT 1 FROM item_files x JOIN files f ON f.id = x.file_id
-                         WHERE x.item_id = i.id AND f.status <> 'missing')"
-                .into(),
-        ),
+        "missing" => wheres.push(MISSING_SQL.into()),
         _ => {}
     }
+    if let Some(c) = query.category_id {
+        wheres.push(format!("i.id IN (SELECT item_id FROM item_categories WHERE category_id = {c})"));
+    }
+    filter_clauses(&query.filters, &mut wheres);
     let where_sql = if wheres.is_empty() {
         String::new()
     } else {
@@ -363,7 +490,7 @@ pub fn list_items(state: State<'_, AppState>, query: ListQuery) -> Result<Page> 
                 (SELECT count(*) FROM item_files WHERE item_id = i.id) AS tracks,
                 (SELECT COALESCE(sum(ff.size), 0) FROM item_files x JOIN files ff ON ff.id = x.file_id
                  WHERE x.item_id = i.id) AS size,
-                f.thumbnail_path, i.series, i.series_index
+                f.thumbnail_path, i.series, i.series_index, i.added_at, i.rating
          FROM items i
          LEFT JOIN files f ON f.id = (SELECT file_id FROM item_files WHERE item_id = i.id
                                       ORDER BY track_no LIMIT 1)
@@ -390,6 +517,9 @@ pub fn list_items(state: State<'_, AppState>, query: ListQuery) -> Result<Page> 
                 cover: r.get(14)?,
                 series: r.get(15)?,
                 series_index: r.get(16)?,
+                size: r.get(13)?,
+                added_at: r.get(17)?,
+                rating: r.get(18)?,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -611,5 +741,138 @@ mod tests {
         assert_eq!(sql.len(), 2);
         assert_eq!(args[0], "\"Ponni\"");
         assert_eq!(args[1], "%ab%");
+    }
+}
+
+// ---------- Folder to category rules ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRule {
+    pub id: i64,
+    pub folder_name: String,
+    pub category: String,
+}
+
+#[tauri::command]
+pub fn list_folder_rules(state: State<'_, AppState>) -> Result<Vec<FolderRule>> {
+    let conn = state.conn();
+    let mut stmt = conn.prepare(
+        "SELECT r.id, r.folder_name, c.name FROM folder_category_rules r
+         JOIN categories c ON c.id = r.category_id ORDER BY r.folder_name COLLATE NOCASE",
+    )?;
+    let rows = stmt
+        .query_map([], |r| Ok(FolderRule { id: r.get(0)?, folder_name: r.get(1)?, category: r.get(2)? }))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// Books in any folder with this name get the category, now and in later scans.
+/// Returns how many books already in the library were added to it.
+#[tauri::command]
+pub fn add_folder_rule(state: State<'_, AppState>, folder_name: String, category: String) -> Result<usize> {
+    let folder = folder_name.trim().trim_matches(['\\', '/']).to_string();
+    let category = category.trim().to_string();
+    if folder.is_empty() || category.is_empty() || folder.contains(['\\', '/']) {
+        return Err(Error::Msg("Enter one folder name (not a path) and a category.".into()));
+    }
+    let mut conn = state.conn();
+    let tx = conn.transaction()?;
+    let cat = catalog::category_id(&tx, &category, "category")?;
+    tx.execute(
+        "INSERT INTO folder_category_rules (folder_name, category_id) VALUES (?1, ?2)",
+        params![folder, cat],
+    )?;
+    let changed = catalog::apply_folder_rule(&tx, &folder, cat)?;
+    tx.commit()?;
+    Ok(changed)
+}
+
+/// Stops the rule for later scans. Books keep the category they already have.
+#[tauri::command]
+pub fn remove_folder_rule(state: State<'_, AppState>, id: i64) -> Result<()> {
+    state.conn().execute("DELETE FROM folder_category_rules WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::*;
+
+    /// Three books: a Tamil EPUB with DRM, an English PDF that is offline,
+    /// and a missing CBZ in a "Comics\Novels" folder.
+    fn library() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        db::migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            r"INSERT INTO library_roots (id, path, created_at) VALUES (1, 'E:\Books', 0), (2, 'F:\More', 0);
+             INSERT INTO items (id, kind, title, sort_title, language, read_status, rating, added_at, badges) VALUES
+               (1, 'ebook', 'Ponniyin Selvan', 'ponniyin selvan', 'ta', 'reading', 5, 0, 'drm'),
+               (2, 'ebook', 'Moby-Dick', 'moby-dick', 'en', 'finished', 3, 0, ''),
+               (3, 'comic', 'Tintin', 'tintin', NULL, 'unread', NULL, 0, 'error,image_only');
+             INSERT INTO files (id, root_id, rel_path, size, mtime, format, status, scan_gen, added_at) VALUES
+               (1, 1, 'Tamil\Kalki\ps.epub', 1, 0, 'epub', 'drm', 0, 0),
+               (2, 2, 'English\moby.pdf', 1, 0, 'pdf', 'ok', 0, 0),
+               (3, 1, 'Comics\Novels\tintin.cbz', 1, 0, 'cbz', 'missing', 0, 0);
+             INSERT INTO item_files (item_id, file_id) VALUES (1, 1), (2, 2), (3, 3);",
+        )
+        .unwrap();
+        conn
+    }
+
+    fn ids(conn: &Connection, f: Filters) -> Vec<i64> {
+        let mut wheres = Vec::new();
+        filter_clauses(&f, &mut wheres);
+        let w = if wheres.is_empty() { "1".into() } else { wheres.join(" AND ") };
+        let mut stmt = conn.prepare(&format!("SELECT i.id FROM items i WHERE {w} ORDER BY i.id")).unwrap();
+        stmt.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
+    }
+
+    #[test]
+    fn filters_combine() {
+        let c = library();
+        assert_eq!(ids(&c, Filters::default()), vec![1, 2, 3]);
+        assert_eq!(ids(&c, Filters { formats: vec!["EPUB".into(), "cbz".into()], ..Default::default() }), vec![1, 3]);
+        assert_eq!(ids(&c, Filters { language: "ta".into(), ..Default::default() }), vec![1]);
+        assert_eq!(ids(&c, Filters { language: "en".into(), ..Default::default() }), vec![2]);
+        assert_eq!(ids(&c, Filters { language: "other".into(), ..Default::default() }), vec![3]);
+        assert_eq!(ids(&c, Filters { read_status: vec!["unread".into(), "reading".into()], ..Default::default() }), vec![1, 3]);
+        assert_eq!(ids(&c, Filters { min_rating: Some(4), ..Default::default() }), vec![1]);
+        assert_eq!(ids(&c, Filters { badges: vec!["image_only".into()], ..Default::default() }), vec![3]);
+        // Values not on the list are ignored, never put into the SQL.
+        assert_eq!(ids(&c, Filters { badges: vec!["x' OR 1=1 --".into()], ..Default::default() }), vec![1, 2, 3]);
+        let offline = vec![2];
+        assert_eq!(
+            ids(&c, Filters { availability: "offline".into(), offline_roots: offline.clone(), ..Default::default() }),
+            vec![2]
+        );
+        assert_eq!(
+            ids(&c, Filters { availability: "available".into(), offline_roots: offline, ..Default::default() }),
+            vec![1]
+        );
+        assert_eq!(ids(&c, Filters { availability: "missing".into(), ..Default::default() }), vec![3]);
+        assert_eq!(
+            ids(&c, Filters { formats: vec!["epub".into()], min_rating: Some(5), language: "en".into(), ..Default::default() }),
+            Vec::<i64>::new()
+        );
+    }
+
+    #[test]
+    fn folder_rule_applies_to_existing_books_and_later_scans() {
+        let c = library();
+        let novels = catalog::category_id(&c, "Novels", "category").unwrap();
+        c.execute("INSERT INTO folder_category_rules (folder_name, category_id) VALUES ('novels', ?1)", [novels])
+            .unwrap();
+        // Existing books: only the one inside a folder named Novels (any case).
+        assert_eq!(catalog::apply_folder_rule(&c, "novels", novels).unwrap(), 1);
+        assert_eq!(catalog::apply_folder_rule(&c, "novels", novels).unwrap(), 0);
+        // A file name containing the word does not count; it must be a folder.
+        let kalki = catalog::category_id(&c, "Kalki", "category").unwrap();
+        assert_eq!(catalog::apply_folder_rule(&c, "ps.epub", kalki).unwrap(), 0);
+        assert_eq!(catalog::apply_folder_rule(&c, "KALKI", kalki).unwrap(), 1);
+        let cats = list_categories(&c).unwrap();
+        let count = |n: &str| cats.iter().find(|x| x.name == n).map(|x| x.count);
+        assert_eq!(count("Novels"), Some(1));
+        assert_eq!(count("Kalki"), Some(1));
     }
 }

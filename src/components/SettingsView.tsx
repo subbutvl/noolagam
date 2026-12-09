@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, nf, type Summary } from "../lib/api";
+import { api, nf, type FolderRule, type Summary } from "../lib/api";
 import type { Appearance } from "../lib/appearance";
 
 type Props = {
@@ -29,10 +29,39 @@ export function SettingsView({ summary, appearance, onAppearance, onChanged, sca
   const [excludes, setExcludes] = useState<[number, number | null, string][]>([]);
   const [pattern, setPattern] = useState("");
 
+  const [rules, setRules] = useState<FolderRule[]>([]);
+  const [ruleFolder, setRuleFolder] = useState("");
+  const [ruleCategory, setRuleCategory] = useState("");
+  const [ruleNote, setRuleNote] = useState<string | null>(null);
+  const [scanOnPlugin, setScanOnPlugin] = useState(true);
+
   const loadExcludes = () => api.listExcludes().then(setExcludes).catch(() => {});
+  const loadRules = () => api.listFolderRules().then(setRules).catch(() => {});
   useEffect(() => {
     loadExcludes();
+    loadRules();
+    api.getSettings().then((s) => setScanOnPlugin(s.scan_on_plugin !== "0")).catch(() => {});
   }, []);
+
+  const addRule = async () => {
+    setError(null);
+    setRuleNote(null);
+    try {
+      const n = await api.addFolderRule(ruleFolder, ruleCategory);
+      setRuleNote(`Added. ${nf.format(n)} ${n === 1 ? "book" : "books"} already in the library got the category.`);
+      setRuleFolder("");
+      setRuleCategory("");
+      loadRules();
+      onChanged();
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const toggleScanOnPlugin = (on: boolean) => {
+    setScanOnPlugin(on);
+    api.setSetting("scan_on_plugin", on ? "1" : "0").catch((e) => setError(String(e)));
+  };
 
   const addFolder = async () => {
     setError(null);
@@ -103,6 +132,60 @@ export function SettingsView({ summary, appearance, onAppearance, onChanged, sca
           </button>
         </div>
         {error && <p className="error-text">{error}</p>}
+      </section>
+
+      <section className="card" aria-labelledby="s-rules">
+        <h2 id="s-rules">Folder categories</h2>
+        <p>
+          Books inside a folder with this name, anywhere in your library, get the category. For example a folder named
+          Novels puts everything under it in Novels. Removing a rule doesn't take the category off books.
+        </p>
+        {rules.map((r) => (
+          <div className="row" key={r.id}>
+            <code>{r.folderName}</code>
+            <span className="grow">→ {r.category}</span>
+            <button type="button" className="btn btn-sm" onClick={() => api.removeFolderRule(r.id).then(loadRules)}>
+              Remove
+            </button>
+          </div>
+        ))}
+        <form
+          className="inline-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            addRule();
+          }}
+        >
+          <input className="input" placeholder="Folder name, e.g. Novels" value={ruleFolder} onChange={(e) => setRuleFolder(e.target.value)} aria-label="Folder name" />
+          <input
+            className="input"
+            placeholder="Category"
+            list="category-names"
+            value={ruleCategory}
+            onChange={(e) => setRuleCategory(e.target.value)}
+            aria-label="Category"
+          />
+          <datalist id="category-names">
+            {summary?.categories
+              .filter((c) => c.kind === "category")
+              .map((c) => <option key={c.id} value={c.name} />)}
+          </datalist>
+          <button type="submit" className="btn" disabled={!ruleFolder.trim() || !ruleCategory.trim()}>
+            Add rule
+          </button>
+        </form>
+        {ruleNote && <p className="note">{ruleNote}</p>}
+      </section>
+
+      <section className="card" aria-labelledby="s-drives">
+        <h2 id="s-drives">External drives</h2>
+        <label className="row check">
+          <input type="checkbox" checked={scanOnPlugin} onChange={(e) => toggleScanOnPlugin(e.target.checked)} />
+          <span className="grow">
+            Check a library drive for changes when it's plugged in
+            <span className="path">Only new, changed and moved files are read, so this is quick.</span>
+          </span>
+        </label>
       </section>
 
       <section className="card" aria-labelledby="s-excl">

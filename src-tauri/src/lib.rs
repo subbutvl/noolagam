@@ -3,6 +3,7 @@
 mod catalog;
 mod commands;
 mod db;
+mod drives;
 mod error;
 mod extract;
 mod metadata;
@@ -36,12 +37,9 @@ pub fn run() {
             let db_path = data_dir.join("noolagam.db");
             let mut conn = db::open(&db_path)?;
             db::migrate(&mut conn)?;
-            app.manage(AppState {
-                db: Mutex::new(conn),
-                db_path,
-                data_dir,
-                scan: Arc::new(scanner::ScanControl::default()),
-            });
+            let scan = Arc::new(scanner::ScanControl::default());
+            drives::watch(app.handle().clone(), scan.clone(), db_path.clone(), data_dir.clone());
+            app.manage(AppState { db: Mutex::new(conn), db_path, data_dir, scan });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -59,6 +57,9 @@ pub fn run() {
             commands::list_excludes,
             commands::add_exclude,
             commands::remove_exclude,
+            commands::list_folder_rules,
+            commands::add_folder_rule,
+            commands::remove_folder_rule,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Noolagam");
