@@ -38,7 +38,8 @@ utilities for heavy one-off jobs such as cover thumbnails.
 | Highlights in four colours, notes, bookmarks (ebooks, PDFs, comics, audiobooks) | Done |
 | Series and magazine groups: suggestions to review, stacked tiles, reorder, merge, split | Done |
 | Duplicate finder: exact (full hash) and likely (title and author), delete to Recycle Bin only | Done |
-| Movie and TV adaptations | Next |
+| Movie and TV adaptations (manual), star rating, read status | Done |
+| Read and listen together (linked ebook and audiobook) | Next |
 | Readers, groups, duplicates, linking, backup | Later phases |
 
 ## Requirements (Windows)

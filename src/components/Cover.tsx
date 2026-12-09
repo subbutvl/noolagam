@@ -19,6 +19,7 @@ export const BADGE_LABEL: Record<string, [string, string]> = {
   legacy_tamil: ["Legacy font", "warn"],
   image_only: ["Image only", "warn"],
   error: ["Error", "danger"],
+  adapted: ["Film/TV", "info"],
 };
 
 export const isTamil = (s: string) => /[஀-௿]/.test(s);

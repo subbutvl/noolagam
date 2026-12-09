@@ -487,3 +487,19 @@ button.list-row[aria-selected="true"] { background: var(--accentTint); }
 .modal h2 { margin: 0; font-size: 17px; }
 .modal p { margin: 0; font-size: 13px; line-height: 1.5; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.badge.info { background: var(--accentTint); color: var(--accentInk); }
+
+/* ---------- Rating, status, adaptations ---------- */
+.status-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.stars { display: inline-flex; gap: 2px; }
+.star { border: 0; background: none; padding: 0 1px; font-size: 20px; line-height: 1; cursor: pointer; color: var(--line3, #c9c4b8); }
+.star.on { color: #e0a100; }
+.star:focus-visible { outline: 2px solid var(--accentText); border-radius: 4px; }
+.adapt h3 { margin: 0; font-size: 13px; }
+.adapt-head { display: flex; align-items: baseline; justify-content: space-between; }
+.adapt-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.adapt-item { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.adapt-meta { font-size: 12px; color: var(--muted); }
+.adapt-links { display: flex; gap: 10px; }
+.adapt-form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+.adapt-form .wide { grid-column: 1 / -1; }

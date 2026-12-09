@@ -1,5 +1,6 @@
 //! Noolagam core: library roots, scanning and the SQLite database.
 
+mod adaptations;
 mod catalog;
 mod chapters;
 mod commands;
@@ -76,6 +77,10 @@ pub fn run() {
             tray::set_now_playing,
             notes::list_notes,
             groups::list_groups,
+            adaptations::list_adaptations,
+            adaptations::save_adaptation,
+            adaptations::delete_adaptation,
+            adaptations::set_item_status,
             dupes::find_duplicates,
             dupes::list_duplicates,
             dupes::decide_duplicate,

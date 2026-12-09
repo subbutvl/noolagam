@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, coverUrl, formatBytes, formatDuration, seriesLabel, type ItemDetail } from "../lib/api";
 import { BADGE_LABEL, Cover, isTamil } from "./Cover";
+import { Adaptations } from "./Adaptations";
+import { invoke } from "@tauri-apps/api/core";
 import { colorHex, notesApi, notesAsMarkdown, type Note } from "../lib/notes";
 import { formatTime } from "../lib/player";
 import { groupsApi, groupsChanged, typeLabel, type GroupSummary, type GroupType, type ItemGroup } from "../lib/groups";
@@ -61,6 +63,12 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen, onOp
   const google = () =>
     openUrl(`https://www.google.com/search?q=${encodeURIComponent(`"${item.title}" ${authors} book`)}`);
   const reveal = () => first && api.revealFile(first.id).catch((e) => setError(String(e)));
+  const setStatus = (p: { rating?: number; readStatus?: string }) => {
+    setItem({ ...item, ...(p.rating !== undefined ? { rating: p.rating || null } : {}), ...(p.readStatus ? { readStatus: p.readStatus as typeof item.readStatus } : {}) });
+    invoke("set_item_status", { itemId: item.id, rating: p.rating ?? null, readStatus: p.readStatus ?? null })
+      .then(() => window.dispatchEvent(new Event("groups-changed")))
+      .catch((e) => setError(String(e)));
+  };
   const length =
     item.pagesOrDuration == null
       ? null
@@ -95,6 +103,28 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen, onOp
         {item.narrators.length > 0 && <div className="authors">Narrated by {item.narrators.join(", ")}</div>}
       </div>
       {series && <div className="series">Series: {series}</div>}
+      <div className="status-row">
+        <span className="stars" role="radiogroup" aria-label="Rating">
+          {[1, 2, 3, 4, 5].map((n) => (
+            <button
+              key={n}
+              type="button"
+              role="radio"
+              aria-checked={item.rating === n}
+              aria-label={`${n} star${n > 1 ? "s" : ""}`}
+              className={`star${(item.rating ?? 0) >= n ? " on" : ""}`}
+              onClick={() => setStatus({ rating: item.rating === n ? 0 : n })}
+            >
+              ★
+            </button>
+          ))}
+        </span>
+        <select className="select" style={{ height: 32 }} value={item.readStatus} onChange={(e) => setStatus({ readStatus: e.target.value })} aria-label="Read status">
+          <option value="unread">{item.kind === "audiobook" ? "Not started" : "Unread"}</option>
+          <option value="reading">{item.kind === "audiobook" ? "Listening" : "Reading"}</option>
+          <option value="finished">Finished</option>
+        </select>
+      </div>
       {groups.length > 0 && (
         <div className="chips" aria-label="Groups">
           {groups.map((g) => (
@@ -183,6 +213,7 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen, onOp
           Search on Google
         </button>
       </div>
+      <Adaptations itemId={item.id} bookTitle={item.title} onChanged={() => window.dispatchEvent(new Event("groups-changed"))} />
       {adding && <AddToGroup itemId={item.id} suggestedName={item.series ?? ""} onDone={() => setAdding(false)} onError={(e) => setError(e)} />}
       {notes.length > 0 && (
         <section className="detail-notes" aria-label="Notes and bookmarks">
