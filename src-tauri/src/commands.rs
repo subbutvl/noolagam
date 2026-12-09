@@ -57,6 +57,7 @@ pub struct Summary {
     pub series: i64,
     pub magazines: i64,
     pub suggestions: i64,
+    pub duplicates: i64,
     pub roots: Vec<RootInfo>,
     pub categories: Vec<CategoryCount>,
     pub data_dir: String,
@@ -137,6 +138,7 @@ pub fn library_summary(state: State<'_, AppState>) -> Result<Summary> {
         errors: count("SELECT count(*) FROM files WHERE status = 'error'")?,
         series: count("SELECT count(*) FROM groups g WHERE status = 'accepted' AND type = 'series' AND EXISTS (SELECT 1 FROM group_members WHERE group_id = g.id)")?,
         magazines: count("SELECT count(*) FROM groups g WHERE status = 'accepted' AND type = 'magazine' AND EXISTS (SELECT 1 FROM group_members WHERE group_id = g.id)")?,
+        duplicates: crate::dupes::open_count(&conn)?,
         suggestions: count("SELECT count(*) FROM groups g WHERE status = 'suggested' AND EXISTS (SELECT 1 FROM group_members WHERE group_id = g.id)")?,
         roots: list_roots(&conn)?,
         categories: list_categories(&conn)?,
@@ -277,6 +279,10 @@ pub fn spawn_scan(
                     if let Err(e) = crate::groups::suggest(&conn) {
                         eprintln!("group suggestions failed: {e}");
                     }
+                    // Confirms exact copies with a full hash (only for candidates).
+                    if let Err(e) = crate::dupes::detect(&conn, &ctl.cancel) {
+                        eprintln!("duplicate check failed: {e}");
+                    }
                 }
             }
             // Then covers and PDF checks for anything new or changed.
@@ -344,7 +350,7 @@ pub struct Filters {
 }
 
 const FORMATS: &[&str] = &["epub", "pdf", "azw3", "mobi", "cbz", "cbr", "mp3", "m4a", "m4b"];
-const BADGES: &[&str] = &["drm", "legacy_tamil", "image_only", "error"];
+const BADGES: &[&str] = &["drm", "legacy_tamil", "image_only", "error", "duplicate"];
 const READ: &[&str] = &["unread", "reading", "finished"];
 // COALESCE so a book with no language is "not Tamil" rather than NULL.
 const TAMIL_SQL: &str = "(COALESCE(i.language, '') IN ('ta', 'tam') OR COALESCE(i.language, '') LIKE 'ta-%'
@@ -385,7 +391,17 @@ fn filter_clauses(f: &Filters, wheres: &mut Vec<String>) {
     }
     let badges: Vec<String> = pick(&f.badges, BADGES)
         .iter()
-        .map(|b| format!("(',' || i.badges || ',') LIKE '%,{},%'", b.trim_matches('\'')))
+        .map(|b| {
+            if b == "duplicate" {
+                // Not stored as a badge: any file of the book in an open duplicate set.
+                "EXISTS (SELECT 1 FROM duplicate_members dm JOIN duplicate_sets ds ON ds.id = dm.set_id
+                         WHERE dm.item_id = i.id AND ds.status = 'open'
+                           AND (dm.decision IS NULL OR dm.decision <> 'not_duplicate'))"
+                    .to_string()
+            } else {
+                format!("(',' || i.badges || ',') LIKE '%,{},%'", b.trim_matches('\''))
+            }
+        })
         .collect();
     if !badges.is_empty() {
         wheres.push(format!("({})", badges.join(" OR ")));

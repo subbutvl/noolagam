@@ -27,6 +27,7 @@ import { SettingsView } from "./components/SettingsView";
 import { Player } from "./components/Player";
 import { GroupView } from "./components/GroupView";
 import { SuggestionsView } from "./components/SuggestionsView";
+import { DuplicatesView } from "./components/DuplicatesView";
 import { openAudiobook } from "./lib/player";
 // Readers load on first use, so the library opens fast and light.
 const ReaderView = lazy(() => import("./components/reader/ReaderView").then((m) => ({ default: m.ReaderView })));
@@ -186,7 +187,9 @@ export default function App() {
         ? screen.name
         : screen.kind === "suggestions"
           ? "Group suggestions"
-          : "";
+          : screen.kind === "duplicates"
+            ? "Duplicates"
+            : "";
   const onTotal = useCallback((n: number) => setTotal(n), []);
   const noRoots = summary !== null && summary.roots.length === 0;
 
@@ -232,7 +235,20 @@ export default function App() {
         )}
 
         <div className="content">
-          {screen.kind === "group" || screen.kind === "suggestions" ? (
+          {screen.kind === "duplicates" ? (
+            <section className="library" aria-label="Duplicates">
+              <div className="library-head">
+                <h1>Duplicates</h1>
+              </div>
+              <DuplicatesView
+                dataDir={summary?.dataDir}
+                onChanged={() => {
+                  loadSummary();
+                  setRefreshKey((k) => k + 1);
+                }}
+              />
+            </section>
+          ) : screen.kind === "group" || screen.kind === "suggestions" ? (
             <>
               <section className="library" aria-label={viewTitle}>
                 <div className="library-head">

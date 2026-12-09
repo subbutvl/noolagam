@@ -37,7 +37,8 @@ utilities for heavy one-off jobs such as cover thumbnails.
 | Tray icon, close-to-tray, Windows media keys and media flyout | Done |
 | Highlights in four colours, notes, bookmarks (ebooks, PDFs, comics, audiobooks) | Done |
 | Series and magazine groups: suggestions to review, stacked tiles, reorder, merge, split | Done |
-| Duplicate finder (Recycle Bin only), movie and TV adaptations | Next |
+| Duplicate finder: exact (full hash) and likely (title and author), delete to Recycle Bin only | Done |
+| Movie and TV adaptations | Next |
 | Readers, groups, duplicates, linking, backup | Later phases |
 
 ## Requirements (Windows)

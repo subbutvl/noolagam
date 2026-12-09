@@ -7,6 +7,7 @@ export type Screen =
   | { kind: "library"; view: View; category?: { id: number; name: string; kind: "category" | "tag" } }
   | { kind: "group"; id: number; name: string }
   | { kind: "suggestions" }
+  | { kind: "duplicates" }
   | { kind: "settings" };
 
 type Props = { screen: Screen; summary: Summary | null; onNavigate: (s: Screen) => void };
@@ -17,7 +18,7 @@ export function Sidebar({ screen, summary, onNavigate }: Props) {
   const [allTags, setAllTags] = useState(false);
   const isActive = (target: Screen) => {
     if (screen.kind !== target.kind) return false;
-    if (screen.kind === "settings" || screen.kind === "suggestions") return true;
+    if (screen.kind === "settings" || screen.kind === "suggestions" || screen.kind === "duplicates") return true;
     if (screen.kind === "group" || target.kind !== "library") return false;
     return screen.view === target.view && screen.category?.id === target.category?.id;
   };
@@ -88,6 +89,7 @@ export function Sidebar({ screen, summary, onNavigate }: Props) {
         <div className="nav-section">
           <div className="nav-title">Tools</div>
           {item("Group suggestions", { kind: "suggestions" }, s?.suggestions)}
+          {item("Duplicates", { kind: "duplicates" }, s?.duplicates)}
           {item("Missing", { kind: "library", view: "missing" }, s?.missing)}
           {item("Settings", { kind: "settings" })}
         </div>

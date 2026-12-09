@@ -9,6 +9,7 @@ const BADGES: [string, string][] = [
   ["legacy_tamil", "Legacy font"],
   ["image_only", "Image only"],
   ["error", "Error"],
+  ["duplicate", "Duplicate"],
 ];
 const READ: [string, string][] = [
   ["unread", "Unread"],
