@@ -41,7 +41,7 @@ utilities for heavy one-off jobs such as cover thumbnails.
 | Movie and TV adaptations (manual), star rating, read status | Done |
 | Read and listen together (linked ebook and audiobook, paired bookmarks) | Done |
 | Local backup, restore and automatic backups | Done |
-| Reading and listening reports | Next |
+| Reading and listening reports, CSV export | Done |
 | Google Drive backup | Later |
 | Readers, groups, duplicates, linking, backup | Later phases |
 

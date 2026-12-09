@@ -8,6 +8,7 @@ export type Screen =
   | { kind: "group"; id: number; name: string }
   | { kind: "suggestions" }
   | { kind: "duplicates" }
+  | { kind: "reports" }
   | { kind: "settings" };
 
 type Props = { screen: Screen; summary: Summary | null; onNavigate: (s: Screen) => void };
@@ -18,7 +19,7 @@ export function Sidebar({ screen, summary, onNavigate }: Props) {
   const [allTags, setAllTags] = useState(false);
   const isActive = (target: Screen) => {
     if (screen.kind !== target.kind) return false;
-    if (screen.kind === "settings" || screen.kind === "suggestions" || screen.kind === "duplicates") return true;
+    if (screen.kind === "settings" || screen.kind === "suggestions" || screen.kind === "duplicates" || screen.kind === "reports") return true;
     if (screen.kind === "group" || target.kind !== "library") return false;
     return screen.view === target.view && screen.category?.id === target.category?.id;
   };
@@ -92,6 +93,7 @@ export function Sidebar({ screen, summary, onNavigate }: Props) {
           {item("Group suggestions", { kind: "suggestions" }, s?.suggestions)}
           {item("Duplicates", { kind: "duplicates" }, s?.duplicates)}
           {item("Missing", { kind: "library", view: "missing" }, s?.missing)}
+          {item("Reports", { kind: "reports" })}
           {item("Settings", { kind: "settings" })}
         </div>
       </div>

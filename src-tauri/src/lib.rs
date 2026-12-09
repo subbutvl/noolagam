@@ -11,6 +11,7 @@ mod error;
 mod extract;
 mod backup;
 mod groups;
+mod reports;
 mod links;
 mod metadata;
 mod names;
@@ -83,6 +84,9 @@ pub fn run() {
             backup::backup_info,
             backup::list_auto_backups,
             backup::restore_backup,
+            reports::get_report,
+            reports::clear_sessions,
+            reports::save_csv,
             links::links_for_item,
             links::link_items,
             links::unlink_items,
