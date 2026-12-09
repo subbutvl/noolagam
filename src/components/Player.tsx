@@ -53,7 +53,7 @@ function sleepLabel(s: Sleep, now: number): string {
 }
 
 /** Docked bar at the bottom of the window, plus the expanded player. */
-export function Player({ dataDir }: { dataDir: string | undefined }) {
+export function Player({ dataDir, inReader = false }: { dataDir: string | undefined; inReader?: boolean }) {
   const p = usePlayer();
   const [now, setNow] = useState(Date.now());
   const [marked, setMarked] = useState(false);
@@ -98,8 +98,8 @@ export function Player({ dataDir }: { dataDir: string | undefined }) {
 
   return (
     <>
-      <div className="player-bar" role="region" aria-label="Audiobook player">
-        <button type="button" className="player-book" onClick={() => setExpanded(!p.expanded)} aria-expanded={p.expanded}>
+      <div className={`player-bar${inReader ? " in-reader" : ""}`} role="region" aria-label="Audiobook player">
+        <button type="button" className="player-book" onClick={() => !inReader && setExpanded(!p.expanded)} aria-expanded={inReader ? undefined : p.expanded}>
           <span className="player-thumb" style={cover ? { backgroundImage: `url("${cover}")` } : undefined} />
           <span className="player-text">
             <span className="player-title" lang={b && isTamil(b.title) ? "ta" : undefined}>
@@ -109,9 +109,19 @@ export function Player({ dataDir }: { dataDir: string | undefined }) {
           </span>
         </button>
         <div className="player-controls">
+          {inReader && (
+            <button type="button" className="pbtn" onClick={() => nextChapter(-1)} aria-label="Previous chapter">
+              <Icon d="M19 20L9 12l10-8zM5 4v16" label="Previous chapter" />
+            </button>
+          )}
           <SkipBtn secs={-15} />
           <PlayBtn />
           <SkipBtn secs={30} />
+          {inReader && (
+            <button type="button" className="pbtn" onClick={() => nextChapter(1)} aria-label="Next chapter">
+              <Icon d="M5 4l10 8-10 8zM19 4v16" label="Next chapter" />
+            </button>
+          )}
         </div>
         <div className="player-progress">
           <span>{formatTime(p.time)}</span>
@@ -132,13 +142,15 @@ export function Player({ dataDir }: { dataDir: string | undefined }) {
             </option>
           ))}
         </select>
-        {p.sleep.kind !== "off" && <span className="pill on">{sleepLabel(p.sleep, now)}</span>}
-        <button type="button" className="pbtn" onClick={stop} aria-label="Close player">
-          <Icon d="M6 6l12 12M18 6L6 18" label="Close" />
-        </button>
+        {inReader ? sleepSelect : p.sleep.kind !== "off" && <span className="pill on">{sleepLabel(p.sleep, now)}</span>}
+        {!inReader && (
+          <button type="button" className="pbtn" onClick={stop} aria-label="Close player">
+            <Icon d="M6 6l12 12M18 6L6 18" label="Close" />
+          </button>
+        )}
       </div>
 
-      {p.expanded && b && (
+      {p.expanded && b && !inReader && (
         <div className="player-panel" role="dialog" aria-label={`Now playing: ${b.title}`}>
           <div className="player-main">
             <div className="player-cover" style={cover ? { backgroundImage: `url("${cover}")` } : undefined} />

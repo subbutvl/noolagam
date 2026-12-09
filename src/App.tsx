@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { listen } from "@tauri-apps/api/event";
+import { listen as listenEvent } from "@tauri-apps/api/event";
 import {
   activeFilterCount,
   api,
@@ -29,6 +29,7 @@ import { GroupView } from "./components/GroupView";
 import { SuggestionsView } from "./components/SuggestionsView";
 import { DuplicatesView } from "./components/DuplicatesView";
 import { openAudiobook } from "./lib/player";
+import { linksApi, type Link, type ListenWith } from "./lib/links";
 // Readers load on first use, so the library opens fast and light.
 const ReaderView = lazy(() => import("./components/reader/ReaderView").then((m) => ({ default: m.ReaderView })));
 
@@ -40,6 +41,7 @@ const VIEW_TITLES: Record<string, string> = {
   audiobook: "Audiobooks",
   missing: "Missing",
   series: "Series",
+  linked: "Read and listen",
   magazines: "Magazine groups",
 };
 
@@ -78,13 +80,66 @@ export default function App() {
   const [readingAt, setReadingAt] = useState<string | null>(null);
   // Closed to the tray: drop the grid and reader, keep only the player.
   const [hidden, setHidden] = useState(false);
-  const openItem = useCallback((id: number, kind: string, at?: string) => {
-    if (kind === "audiobook") openAudiobook(id, at);
-    else {
-      setReadingAt(at ?? null);
-      setReadingId(id);
-    }
+  const [listen, setListen] = useState<ListenWith | null>(null);
+  // An ebook linked to two audiobooks asks which narrator to play.
+  const [choose, setChoose] = useState<{ ebookId: number; at?: string; links: Link[] } | null>(null);
+  const chooser = choose && (
+    <div className="modal-backdrop" role="presentation" onClick={() => setChoose(null)}>
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="choose-title" onClick={(e) => e.stopPropagation()}>
+        <h2 id="choose-title">Which narrator?</h2>
+        <p>This book is linked to {choose.links.length} audiobooks. Each keeps its own paired bookmarks.</p>
+        <div className="link-results">
+          {choose.links.map((l) => (
+            <button
+              key={l.id}
+              type="button"
+              disabled={!l.audio.available}
+              onClick={() => {
+                setChoose(null);
+                startReading(choose.ebookId, choose.at, l);
+              }}
+            >
+              <strong>{l.audio.title}</strong>
+              {l.audio.people ? ` · read by ${l.audio.people}` : ""}
+              {!l.audio.available ? " · missing" : ""}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              setChoose(null);
+              startReading(choose.ebookId, choose.at, null);
+            }}
+          >
+            Just read, no audio
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+  const startReading = useCallback((ebookId: number, at: string | undefined, link: Link | null) => {
+    setReadingAt(at ?? null);
+    setListen(link && link.audio.available ? { linkId: link.id, audioItemId: link.audio.itemId, audioTitle: link.audio.title } : null);
+    setReadingId(ebookId);
   }, []);
+  /** solo: open just this book, even when it is linked. */
+  const openItem = useCallback(
+    async (id: number, kind: string, at?: string, solo = false) => {
+      const links = solo ? [] : (await linksApi.forItem(id).catch(() => [] as Link[])).filter((l) => l.active);
+      if (kind === "audiobook") {
+        const l = links.find((x) => x.ebook.available);
+        if (!l || at) {
+          openAudiobook(id, at);
+          return;
+        }
+        startReading(l.ebook.itemId, undefined, { ...l, audio: { ...l.audio, itemId: id } });
+        return;
+      }
+      if (links.length > 1) setChoose({ ebookId: id, at, links });
+      else startReading(id, at, links[0] ?? null);
+    },
+    [startReading],
+  );
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
@@ -129,8 +184,8 @@ export default function App() {
       onLibraryUpdated(() => setRefreshKey((k) => k + 1)),
       // A scan can also start by itself when a library drive is plugged in.
       onScanStarted(() => setScanning(true)),
-      listen("window-hidden", () => setHidden(true)),
-      listen("window-shown", () => setHidden(false)),
+      listenEvent("window-hidden", () => setHidden(true)),
+      listenEvent("window-shown", () => setHidden(false)),
       onDrivesChanged(() => {
         loadSummary();
         setRefreshKey((k) => k + 1);
@@ -353,13 +408,17 @@ export default function App() {
         </div>
         <Player dataDir={summary?.dataDir} />
       </div>
+      {chooser}
       {readingId !== null && (
         <Suspense fallback={<div className="reader" />}>
         <ReaderView
           itemId={readingId}
           startAt={readingAt}
+          listen={listen}
+          dataDir={summary?.dataDir}
           onClose={() => {
             setReadingId(null);
+            setListen(null);
             setRefreshKey((k) => k + 1); // read status and last opened changed
           }}
         />

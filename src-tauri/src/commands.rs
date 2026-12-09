@@ -58,6 +58,7 @@ pub struct Summary {
     pub magazines: i64,
     pub suggestions: i64,
     pub duplicates: i64,
+    pub linked: i64,
     pub roots: Vec<RootInfo>,
     pub categories: Vec<CategoryCount>,
     pub data_dir: String,
@@ -139,6 +140,7 @@ pub fn library_summary(state: State<'_, AppState>) -> Result<Summary> {
         series: count("SELECT count(*) FROM groups g WHERE status = 'accepted' AND type = 'series' AND EXISTS (SELECT 1 FROM group_members WHERE group_id = g.id)")?,
         magazines: count("SELECT count(*) FROM groups g WHERE status = 'accepted' AND type = 'magazine' AND EXISTS (SELECT 1 FROM group_members WHERE group_id = g.id)")?,
         duplicates: crate::dupes::open_count(&conn)?,
+        linked: count("SELECT count(DISTINCT ebook_item_id) FROM media_links WHERE active = 1")?,
         suggestions: count("SELECT count(*) FROM groups g WHERE status = 'suggested' AND EXISTS (SELECT 1 FROM group_members WHERE group_id = g.id)")?,
         roots: list_roots(&conn)?,
         categories: list_categories(&conn)?,
@@ -350,7 +352,7 @@ pub struct Filters {
 }
 
 const FORMATS: &[&str] = &["epub", "pdf", "azw3", "mobi", "cbz", "cbr", "mp3", "m4a", "m4b"];
-const BADGES: &[&str] = &["drm", "legacy_tamil", "image_only", "error", "duplicate", "adapted"];
+const BADGES: &[&str] = &["drm", "legacy_tamil", "image_only", "error", "duplicate", "adapted", "linked"];
 const READ: &[&str] = &["unread", "reading", "finished"];
 // COALESCE so a book with no language is "not Tamil" rather than NULL.
 const TAMIL_SQL: &str = "(COALESCE(i.language, '') IN ('ta', 'tam') OR COALESCE(i.language, '') LIKE 'ta-%'
@@ -394,7 +396,9 @@ fn filter_clauses(f: &Filters, wheres: &mut Vec<String>) {
         .map(|b| {
             // pick() returns quoted SQL literals.
             let b = b.trim_matches('\'');
-            if b == "adapted" {
+            if b == "linked" {
+                LINKED_SQL.to_string()
+            } else if b == "adapted" {
                 "EXISTS (SELECT 1 FROM adaptations a WHERE a.item_id = i.id)".to_string()
             } else if b == "duplicate" {
                 // Not stored as a badge: any file of the book in an open duplicate set.
@@ -426,6 +430,9 @@ fn filter_clauses(f: &Filters, wheres: &mut Vec<String>) {
         _ => {}
     }
 }
+
+const LINKED_SQL: &str = "EXISTS (SELECT 1 FROM media_links ml WHERE ml.active = 1
+                         AND (ml.ebook_item_id = i.id OR ml.audio_item_id = i.id))";
 
 const MISSING_SQL: &str = "NOT EXISTS (SELECT 1 FROM item_files x JOIN files f ON f.id = x.file_id
                          WHERE x.item_id = i.id AND f.status <> 'missing')";
@@ -501,6 +508,8 @@ pub fn list_page(conn: &Connection, query: &ListQuery) -> Result<Page> {
         "audiobook" => wheres.push("i.kind = 'audiobook'".into()),
         "reading" => wheres.push("i.read_status = 'reading'".into()),
         "missing" => wheres.push(MISSING_SQL.into()),
+        // Read and listen: the ebook side of each active link.
+        "linked" => wheres.push("i.kind <> 'audiobook' AND EXISTS (SELECT 1 FROM media_links ml WHERE ml.active = 1 AND ml.ebook_item_id = i.id)".into()),
         "series" | "magazines" => wheres.push(format!(
             "i.id IN (SELECT m.item_id FROM group_members m JOIN groups g ON g.id = m.group_id
                       WHERE g.status = 'accepted' AND g.type = '{}')",
@@ -579,7 +588,9 @@ pub fn list_page(conn: &Connection, query: &ListQuery) -> Result<Page> {
                  WHERE ip.item_id = i.id AND ip.role = 'author') AS author_sort,
                 f.format, f.status, f.root_id, f.sample_hash,
                 i.read_status, i.language,
-                i.badges || CASE WHEN EXISTS (SELECT 1 FROM adaptations a WHERE a.item_id = i.id) THEN ',adapted' ELSE '' END,
+                i.badges || CASE WHEN EXISTS (SELECT 1 FROM adaptations a WHERE a.item_id = i.id) THEN ',adapted' ELSE '' END
+                         || CASE WHEN EXISTS (SELECT 1 FROM media_links ml WHERE ml.active = 1
+                                              AND (ml.ebook_item_id = i.id OR ml.audio_item_id = i.id)) THEN ',linked' ELSE '' END,
                 (SELECT count(*) FROM item_files WHERE item_id = i.id) AS tracks,
                 (SELECT COALESCE(sum(ff.size), 0) FROM item_files x JOIN files ff ON ff.id = x.file_id
                  WHERE x.item_id = i.id) AS size,

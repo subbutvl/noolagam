@@ -3,12 +3,13 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, coverUrl, formatBytes, formatDuration, seriesLabel, type ItemDetail } from "../lib/api";
 import { BADGE_LABEL, Cover, isTamil } from "./Cover";
 import { Adaptations } from "./Adaptations";
+import { LinksSection } from "./LinksSection";
 import { invoke } from "@tauri-apps/api/core";
 import { colorHex, notesApi, notesAsMarkdown, type Note } from "../lib/notes";
 import { formatTime } from "../lib/player";
 import { groupsApi, groupsChanged, typeLabel, type GroupSummary, type GroupType, type ItemGroup } from "../lib/groups";
 
-type Props = { itemId: number; dataDir: string | undefined; refreshKey: number; onClose: () => void; onOpen: (id: number, kind: string, at?: string) => void;
+type Props = { itemId: number; dataDir: string | undefined; refreshKey: number; onClose: () => void; onOpen: (id: number, kind: string, at?: string, solo?: boolean) => void;
   onOpenGroup?: (id: number, name: string) => void;
 };
 
@@ -213,6 +214,9 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen, onOp
           Search on Google
         </button>
       </div>
+      {item.kind !== "comic" && (
+        <LinksSection itemId={item.id} kind={item.kind} title={item.title} dataDir={dataDir} onListen={() => onOpen(item.id, item.kind)} onSolo={() => onOpen(item.id, item.kind, undefined, true)} />
+      )}
       <Adaptations itemId={item.id} bookTitle={item.title} onChanged={() => window.dispatchEvent(new Event("groups-changed"))} />
       {adding && <AddToGroup itemId={item.id} suggestedName={item.series ?? ""} onDone={() => setAdding(false)} onError={(e) => setError(e)} />}
       {notes.length > 0 && (

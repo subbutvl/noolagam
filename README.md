@@ -39,7 +39,8 @@ utilities for heavy one-off jobs such as cover thumbnails.
 | Series and magazine groups: suggestions to review, stacked tiles, reorder, merge, split | Done |
 | Duplicate finder: exact (full hash) and likely (title and author), delete to Recycle Bin only | Done |
 | Movie and TV adaptations (manual), star rating, read status | Done |
-| Read and listen together (linked ebook and audiobook) | Next |
+| Read and listen together (linked ebook and audiobook, paired bookmarks) | Done |
+| Backup and reading reports | Next |
 | Readers, groups, duplicates, linking, backup | Later phases |
 
 ## Requirements (Windows)

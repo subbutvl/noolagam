@@ -10,6 +10,7 @@ mod dupes;
 mod error;
 mod extract;
 mod groups;
+mod links;
 mod metadata;
 mod names;
 mod notes;
@@ -77,6 +78,12 @@ pub fn run() {
             tray::set_now_playing,
             notes::list_notes,
             groups::list_groups,
+            links::links_for_item,
+            links::link_items,
+            links::unlink_items,
+            links::add_paired_bookmark,
+            links::list_paired_bookmarks,
+            links::delete_paired_bookmark,
             adaptations::list_adaptations,
             adaptations::save_adaptation,
             adaptations::delete_adaptation,

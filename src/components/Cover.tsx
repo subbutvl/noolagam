@@ -20,6 +20,7 @@ export const BADGE_LABEL: Record<string, [string, string]> = {
   image_only: ["Image only", "warn"],
   error: ["Error", "danger"],
   adapted: ["Film/TV", "info"],
+  linked: ["Linked", "info"],
 };
 
 export const isTamil = (s: string) => /[஀-௿]/.test(s);

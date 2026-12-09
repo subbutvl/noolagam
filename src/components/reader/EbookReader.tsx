@@ -150,8 +150,10 @@ export const EbookReader = forwardRef<ReaderHandle, Props>(function EbookReader(
     })();
     return () => {
       cancelled = true;
-      view.close?.();
       view.remove();
+      // foliate-js still has animation frames queued; closing right away
+      // makes them fail on a torn-down view.
+      setTimeout(() => view.close?.(), 250);
       viewRef.current = null;
       drawn.current.clear();
     };

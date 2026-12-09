@@ -6,9 +6,12 @@ import { PdfReader, type Zoom } from "./PdfReader";
 import { ComicReader, type ComicMode } from "./ComicReader";
 import type { Location, ReaderHandle, Selection, TocEntry } from "./types";
 import { COLORS, colorHex, notesApi, type Note } from "../../lib/notes";
+import { linksApi, type ListenWith, type Paired } from "../../lib/links";
+import { chapterAt, formatTime, onPause, openAudiobook, pause, playerState, seek } from "../../lib/player";
+import { Player } from "../Player";
 
 /** startAt: open at this place instead of the saved position (a note's locator). */
-type Props = { itemId: number; startAt?: string | null; onClose: () => void };
+type Props = { itemId: number; startAt?: string | null; listen?: ListenWith | null; dataDir?: string; onClose: () => void };
 
 const COMIC_KEY = "comicMode";
 const loadComicMode = (): ComicMode => {
@@ -20,12 +23,15 @@ const loadComicMode = (): ComicMode => {
 };
 
 /** Full-window reader. The library stays mounted underneath, so closing is instant. */
-export function ReaderView({ itemId, startAt, onClose }: Props) {
+export function ReaderView({ itemId, startAt, listen, dataDir, onClose }: Props) {
   const [book, setBook] = useState<OpenBook | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loc, setLoc] = useState<Location | null>(null);
   const [toc, setToc] = useState<TocEntry[]>([]);
-  const [panel, setPanel] = useState<"toc" | "settings" | "notes" | null>(null);
+  const [panel, setPanel] = useState<"toc" | "settings" | "notes" | "pairs" | null>(null);
+  const [pairs, setPairs] = useState<Paired[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
+  const [pairName, setPairName] = useState("");
   const [notes, setNotes] = useState<Note[]>([]);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
@@ -40,14 +46,21 @@ export function ReaderView({ itemId, startAt, onClose }: Props) {
 
   useEffect(() => {
     let alive = true;
-    readerApi
-      .open(itemId)
-      .then((b) => {
-        if (!alive) return;
-        started.current.from = b.locator;
-        setBook(startAt ? { ...b, locator: startAt } : b);
-      })
-      .catch((e) => alive && setError(String(e)));
+    (async () => {
+      // Read and listen resumes both at the last paired bookmark.
+      const paired = listen ? await linksApi.listPaired(listen.linkId).catch(() => [] as Paired[]) : [];
+      if (!alive) return;
+      setPairs(paired);
+      const last = paired[0];
+      const b = await readerApi.open(itemId);
+      if (!alive) return;
+      started.current.from = b.locator;
+      const at = startAt ?? last?.ebookLocator ?? null;
+      setBook(at ? { ...b, locator: at } : b);
+      if (listen) {
+        await openAudiobook(listen.audioItemId, last ? String(last.audioSeconds) : undefined, false);
+      }
+    })().catch((e) => alive && setError(String(e)));
     notesApi.list(itemId).then((n) => alive && setNotes(n)).catch(() => {});
     readerApi
       .getSettings(itemId)
@@ -70,7 +83,43 @@ export function ReaderView({ itemId, startAt, onClose }: Props) {
     return () => clearTimeout(t);
   }, [loc, itemId]);
 
+  // Every pause saves a paired bookmark: audio time plus where the reader is.
+  const savePair = useCallback(
+    async (kind: "auto" | "manual", name: string | null = null) => {
+      const l = lastLoc.current;
+      const p = playerState();
+      if (!listen || !l || !p.book || p.book.itemId !== listen.audioItemId) return;
+      const ch = chapterAt(p.book, p.time);
+      const label = [l.label, l.percent != null ? `${Math.round(l.percent * 100)}%` : null].filter(Boolean).join(" · ") || null;
+      try {
+        const id = await linksApi.addPaired({
+          linkId: listen.linkId,
+          audioSeconds: Math.round(p.time * 10) / 10,
+          audioChapter: ch >= 0 ? p.book.chapters[ch].title : null,
+          ebookLocator: l.locator,
+          ebookLabel: label,
+          name,
+          kind,
+        });
+        if (id) {
+          setPairs(await linksApi.listPaired(listen.linkId));
+          setToast(kind === "auto" ? "Bookmark saved" : "Paired bookmark added");
+        }
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [listen],
+  );
+  useEffect(() => (listen ? onPause(() => void savePair("auto")) : undefined), [listen, savePair]);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 1800);
+    return () => clearTimeout(t);
+  }, [toast]);
+
   const close = useCallback(() => {
+    if (listen && playerState().playing) pause(); // saves the pair
     const l = lastLoc.current;
     const s = started.current;
     if (l) readerApi.savePosition(itemId, l.locator, l.percent).catch(() => {});
@@ -86,7 +135,7 @@ export function ReaderView({ itemId, startAt, onClose }: Props) {
       .catch(() => {});
     readerApi.close().catch(() => {});
     onClose();
-  }, [itemId, onClose]);
+  }, [itemId, onClose, listen]);
 
   const onKey = useCallback(
     (e: KeyboardEvent) => {
@@ -236,6 +285,11 @@ export function ReaderView({ itemId, startAt, onClose }: Props) {
             <path d="M1 1h12v16l-6-4-6 4z" fill={bookmarkHere ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
           </svg>
         </button>
+        {listen && (
+          <button type="button" className="rbtn" aria-pressed={panel === "pairs"} onClick={() => setPanel(panel === "pairs" ? null : "pairs")}>
+            Pairs{pairs.length ? ` · ${pairs.length}` : ""}
+          </button>
+        )}
         <button type="button" className="rbtn" aria-pressed={panel === "notes"} onClick={() => setPanel(panel === "notes" ? null : "notes")}>
           Notes{notes.length ? ` · ${notes.length}` : ""}
         </button>
@@ -356,6 +410,59 @@ export function ReaderView({ itemId, startAt, onClose }: Props) {
             </ol>
           </aside>
         )}
+        {panel === "pairs" && listen && (
+          <aside className="reader-panel" aria-label="Paired bookmarks">
+            <h2>Paired bookmarks</h2>
+            <p className="reader-hint">Saved on every pause with {listen.audioTitle}. Click one to jump the book and the audio together.</p>
+            <form
+              className="pair-add"
+              onSubmit={(e) => {
+                e.preventDefault();
+                savePair("manual", pairName.trim() || null).then(() => setPairName(""));
+              }}
+            >
+              <input className="input" value={pairName} onChange={(e) => setPairName(e.target.value)} placeholder="Name (optional)" aria-label="Bookmark name" />
+              <button type="submit" className="btn btn-primary btn-sm">
+                Add here
+              </button>
+            </form>
+            <ol className="note-list">
+              {pairs.map((p) => (
+                <li key={p.id} className="note-item" style={{ borderLeftColor: p.kind === "manual" ? "var(--accentText)" : "transparent" }}>
+                  <button
+                    type="button"
+                    className="note-go"
+                    onClick={() => {
+                      viewer.current?.goTo(p.ebookLocator);
+                      seek(p.audioSeconds);
+                    }}
+                  >
+                    {p.name && <strong>{p.name}</strong>}
+                    <span className="note-quote">
+                      {[p.audioChapter, formatTime(p.audioSeconds)].filter(Boolean).join(" · ")} ↔ {p.ebookLabel ?? "this page"}
+                    </span>
+                    <span className="note-where">
+                      {p.kind === "auto" ? "On pause" : "Added by you"} · {new Date(p.createdAt * 1000).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
+                    </span>
+                  </button>
+                  <div className="note-actions">
+                    <button
+                      type="button"
+                      className="linkbtn"
+                      onClick={() => {
+                        setPairs((ps) => ps.filter((x) => x.id !== p.id));
+                        linksApi.removePaired(p.id).catch((e) => setError(String(e)));
+                      }}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </aside>
+        )}
+        {toast && <div className="reader-toast" role="status">{toast}</div>}
         {panel === "toc" && (
           <aside className="reader-panel" aria-label="Contents">
             <h2>Contents</h2>
@@ -390,6 +497,7 @@ export function ReaderView({ itemId, startAt, onClose }: Props) {
         )}
       </div>
 
+      {listen && <Player dataDir={dataDir} inReader />}
       <footer className="reader-foot">
         <input
           type="range"

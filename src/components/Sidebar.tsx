@@ -63,6 +63,7 @@ export function Sidebar({ screen, summary, onNavigate }: Props) {
           {item("Ebooks", { kind: "library", view: "ebook" }, s?.ebooks)}
           {item("Comics", { kind: "library", view: "comic" }, s?.comics)}
           {item("Audiobooks", { kind: "library", view: "audiobook" }, s?.audiobooks)}
+          {s && s.linked > 0 && item("Read and listen", { kind: "library", view: "linked" }, s.linked)}
           {item("Series", { kind: "library", view: "series" }, s?.series)}
           {s && s.magazines > 0 && item("Magazine groups", { kind: "library", view: "magazines" }, s.magazines)}
         </div>
