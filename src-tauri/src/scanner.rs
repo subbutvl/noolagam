@@ -22,7 +22,9 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
 use walkdir::WalkDir;
 
+use crate::catalog;
 use crate::db;
+use crate::metadata::{self, Meta};
 use crate::error::Result;
 use crate::names;
 use crate::volume;
@@ -352,20 +354,35 @@ fn process_file(
         if k.size == c.size as i64 && k.mtime == c.mtime {
             tx.execute(
                 "UPDATE files SET scan_gen = ?1,
-                        status = CASE WHEN status IN ('missing', 'error') THEN 'ok' ELSE status END
+                        status = CASE WHEN status = 'missing' THEN 'ok' ELSE status END
                  WHERE id = ?2",
                 params![gen, k.id],
             )?;
             return Ok(Outcome::Unchanged);
         }
+        // Same name, new content: fingerprint again, re-read metadata, remake the cover.
         let hash = fingerprint(&c.abs, c.size)?;
         tx.execute(
             "UPDATE files SET size = ?1, mtime = ?2, sample_hash = ?3, full_hash = NULL,
-                    status = 'ok', error = NULL, scan_gen = ?4
+                    status = 'ok', error = NULL, scan_gen = ?4, extract_state = NULL,
+                    thumbnail_path = NULL
              WHERE id = ?5",
             params![c.size as i64, c.mtime, hash, gen, k.id],
         )?;
-        // TODO(phase 1, metadata): refresh metadata and thumbnail, keeping edited_fields.
+        let item: Option<(i64, String, i64)> = tx
+            .query_row(
+                "SELECT i.id, i.kind, (SELECT count(*) FROM item_files WHERE item_id = i.id)
+                 FROM item_files x JOIN items i ON i.id = x.item_id WHERE x.file_id = ?1",
+                [k.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        if let Some((item_id, kind, files)) = item {
+            if files == 1 {
+                catalog::set_badge(tx, item_id, "error", false)?;
+                read_and_apply(tx, item_id, &kind, k.id, c)?;
+            }
+        }
         return Ok(Outcome::Changed);
     }
 
@@ -389,8 +406,9 @@ fn process_file(
     if let Some(id) = moved {
         vanished.remove(&id);
         tx.execute(
-            "UPDATE files SET root_id = ?1, rel_path = ?2, mtime = ?3, status = 'ok',
-                    error = NULL, scan_gen = ?4
+            "UPDATE files SET root_id = ?1, rel_path = ?2, mtime = ?3,
+                    status = CASE WHEN status = 'drm' THEN 'drm' ELSE 'ok' END,
+                    scan_gen = ?4
              WHERE id = ?5",
             params![root_id, c.rel, c.mtime, gen, id],
         )?;
@@ -407,28 +425,36 @@ fn process_file(
 
     let dir = parent_rel(&c.rel);
     if let Some(folder_name) = audio_dirs.get(&dir) {
-        let item_id = match dir_items.get(&dir) {
-            Some(id) => *id,
+        // A folder of tracks is one audiobook. The first new track names it;
+        // every track adds its length to the total.
+        let (item_id, created) = match dir_items.get(&dir) {
+            Some(id) => (*id, false),
             None => {
-                let id = match find_folder_audiobook(tx, root_id, &dir)? {
-                    Some(id) => id,
-                    None => create_item(tx, "audiobook", folder_name, folder_name)?,
+                let (id, created) = match find_folder_audiobook(tx, root_id, &dir)? {
+                    Some(id) => (id, false),
+                    None => (create_item(tx, "audiobook", folder_name)?, true),
                 };
                 dir_items.insert(dir.clone(), id);
-                id
+                (id, created)
             }
         };
         tx.execute(
             "INSERT OR IGNORE INTO item_files (item_id, file_id, track_no) VALUES (?1, ?2, ?3)",
             params![item_id, file_id, track.unwrap_or(0)],
         )?;
+        let meta = metadata::read(&c.abs, &c.format).unwrap_or_default();
+        if created {
+            catalog::apply_meta(tx, item_id, "audiobook", &meta, &c.rel)?;
+        } else if let Some(d) = meta.duration_secs {
+            tx.execute(
+                "UPDATE items SET pages_or_duration = COALESCE(pages_or_duration, 0) + ?1 WHERE id = ?2",
+                params![d, item_id],
+            )?;
+            catalog::reindex(tx, item_id)?;
+        }
     } else {
         let stem = Path::new(&c.rel)
             .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let filename = Path::new(&c.rel)
-            .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         let kind = match c.format.as_str() {
@@ -436,25 +462,43 @@ fn process_file(
             "mp3" | "m4b" | "m4a" => "audiobook",
             _ => "ebook",
         };
-        let item_id = create_item(tx, kind, &stem, &filename)?;
+        let item_id = create_item(tx, kind, &stem)?;
         tx.execute(
             "INSERT INTO item_files (item_id, file_id, track_no) VALUES (?1, ?2, 0)",
             params![item_id, file_id],
         )?;
+        read_and_apply(tx, item_id, kind, file_id, c)?;
     }
-    // TODO(phase 1, metadata): read EPUB/PDF/AZW3/tag metadata here; detect AZW3 DRM
-    // and legacy Tamil fonts; queue the thumbnail utility for this fingerprint.
+    // Covers, PDF metadata and Tamil text checks happen after the scan, in the
+    // utility (extract_state stays NULL until then).
     Ok(Outcome::New)
 }
 
-/// Create an item from a filename guess and index it for search.
-fn create_item(tx: &Transaction, kind: &str, stem: &str, filename: &str) -> Result<i64> {
+/// Read the file's own metadata and apply it. A file that can't be read is
+/// kept, with an Error badge and the reason, and the scan carries on.
+fn read_and_apply(tx: &Transaction, item_id: i64, kind: &str, file_id: i64, c: &Candidate) -> Result<()> {
+    match metadata::read(&c.abs, &c.format) {
+        Ok(m) => catalog::apply_meta(tx, item_id, kind, &m, &c.rel),
+        Err(e) => {
+            tx.execute(
+                "UPDATE files SET status = 'error', error = ?1, extract_state = 'failed' WHERE id = ?2",
+                params![e.to_string(), file_id],
+            )?;
+            catalog::set_badge(tx, item_id, "error", true)?;
+            catalog::apply_meta(tx, item_id, kind, &Meta::default(), &c.rel)
+        }
+    }
+}
+
+/// Create an item from a filename guess. Real metadata is applied on top.
+fn create_item(tx: &Transaction, kind: &str, stem: &str) -> Result<i64> {
     let g = names::guess_from_stem(stem);
     let language = if names::has_tamil(&g.title) { Some("ta") } else { None };
+    let index: Option<f64> = g.series_index.as_deref().and_then(|i| i.parse().ok());
     tx.execute(
-        "INSERT INTO items (kind, title, sort_title, language, added_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![kind, g.title, names::sort_title(&g.title), language, db::now()],
+        "INSERT INTO items (kind, title, sort_title, language, series, series_index, added_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![kind, g.title, names::sort_title(&g.title), language, g.series, index, db::now()],
     )?;
     let item_id = tx.last_insert_rowid();
     for (pos, author) in g.authors.iter().enumerate() {
@@ -468,16 +512,6 @@ fn create_item(tx: &Transaction, kind: &str, stem: &str, filename: &str) -> Resu
             params![item_id, pos as i64, author],
         )?;
     }
-    let series = match (&g.series, &g.series_index) {
-        (Some(s), Some(i)) => format!("{s} {i}"),
-        (Some(s), None) => s.clone(),
-        _ => String::new(),
-    };
-    tx.execute(
-        "INSERT INTO items_fts (rowid, title, authors, series, tags, filename)
-         VALUES (?1, ?2, ?3, ?4, '', ?5)",
-        params![item_id, g.title, g.authors.join(", "), series, filename],
-    )?;
     Ok(item_id)
 }
 
@@ -664,7 +698,13 @@ mod tests {
         fs::create_dir_all(lib.join("Tamil")).unwrap();
         fs::create_dir_all(lib.join("Moby Dick Audio")).unwrap();
         fs::create_dir_all(lib.join(".hidden")).unwrap();
-        fs::write(lib.join("Tamil").join("Kalki - Ponniyin Selvan (Ponniyin Selvan 1).epub"), b"epub-1").unwrap();
+        crate::metadata::tests::make_epub(
+            &lib.join("Tamil").join("Kalki - Ponniyin Selvan (Ponniyin Selvan 1).epub"),
+            r#"<dc:title>பொன்னியின் செல்வன்</dc:title><dc:creator>Kalki Krishnamurthy</dc:creator>
+               <dc:language>ta</dc:language><dc:subject>Historical</dc:subject>
+               <meta name="calibre:series" content="Ponniyin Selvan"/><meta name="calibre:series_index" content="1"/>"#,
+            None,
+        );
         fs::write(lib.join("notes.txt"), b"ignored").unwrap();
         fs::write(lib.join("Big.pdf"), vec![7u8; 300 * 1024]).unwrap();
         fs::write(lib.join("Moby Dick Audio").join("Track 10.mp3"), b"t10").unwrap();
@@ -681,7 +721,12 @@ mod tests {
             count(&db_path, "SELECT track_no FROM item_files JOIN files ON files.id = file_id WHERE rel_path LIKE '%Track 2.mp3'"),
             1
         );
-        assert_eq!(count(&db_path, "SELECT count(*) FROM people WHERE name = 'Kalki'"), 1);
+        // Real EPUB metadata wins over the filename guess.
+        assert_eq!(count(&db_path, "SELECT count(*) FROM items WHERE title = 'பொன்னியின் செல்வன்' AND series_index = 1 AND language = 'ta'"), 1);
+        assert_eq!(count(&db_path, "SELECT count(*) FROM item_people ip JOIN people p ON p.id = ip.person_id WHERE p.name = 'Kalki Krishnamurthy'"), 1);
+        assert_eq!(count(&db_path, "SELECT count(*) FROM item_categories ic JOIN categories c ON c.id = ic.category_id WHERE c.name IN ('Tamil', 'Historical', 'Audiobooks')"), 3);
+        assert_eq!(count(&db_path, "SELECT count(*) FROM items_fts WHERE items_fts MATCH '\"Krishna\"'"), 1);
+        assert_eq!(count(&db_path, "SELECT count(*) FROM files WHERE extract_state IS NULL"), 4);
 
         // Rescan with no changes keeps everything and reads nothing new.
         let last = std::cell::RefCell::new(Progress::default());
@@ -702,6 +747,21 @@ mod tests {
         run(&db_path, &[root], &ctl, &|_| {}).unwrap();
         assert_eq!(count(&db_path, "SELECT count(*) FROM files WHERE status = 'missing'"), 1);
         assert_eq!(count(&db_path, "SELECT count(*) FROM items"), 3);
+    }
+
+    #[test]
+    fn broken_file_gets_error_badge_and_scan_continues() {
+        let (tmp, db_path) = setup();
+        let lib = tmp.path.join("lib");
+        fs::create_dir_all(&lib).unwrap();
+        fs::write(lib.join("Broken.epub"), b"not a zip").unwrap();
+        fs::write(lib.join("Fine.cbz"), b"comic").unwrap();
+        let root = add_root(&db_path, &lib);
+        run(&db_path, &[root], &ScanControl::default(), &|_| {}).unwrap();
+        assert_eq!(count(&db_path, "SELECT count(*) FROM items"), 2);
+        assert_eq!(count(&db_path, "SELECT count(*) FROM items WHERE badges = 'error'"), 1);
+        assert_eq!(count(&db_path, "SELECT count(*) FROM files WHERE status = 'error' AND error IS NOT NULL"), 1);
+        assert_eq!(count(&db_path, "SELECT count(*) FROM item_categories ic JOIN categories c ON c.id = ic.category_id WHERE c.name = 'Comics'"), 1);
     }
 
     #[test]

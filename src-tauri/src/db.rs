@@ -7,7 +7,10 @@ use crate::error::Result;
 
 /// Ordered list of migrations. Index + 1 is the schema version it produces.
 /// Never edit a shipped migration: add a new one.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_init.sql"),
+    include_str!("../migrations/0002_metadata.sql"),
+];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 

@@ -16,7 +16,23 @@ export function ScanBanner({ progress: p, scanning, onCancel }: Props) {
     );
   }
 
-  const pct = p.phase === "reading" && p.found > 0 ? Math.round((p.done / p.found) * 100) : null;
+  const pct = (p.phase === "reading" || p.phase === "covers") && p.found > 0 ? Math.round((p.done / p.found) * 100) : null;
+  if (p.phase === "covers") {
+    return (
+      <div className="banner" role="status" aria-live="polite">
+        <span style={{ fontWeight: 600 }}>Making covers</span>
+        <span>
+          {nf.format(p.done)} of {nf.format(p.found)} books
+        </span>
+        <div className="bar" aria-hidden="true">
+          <div style={{ width: `${pct ?? 0}%` }} />
+        </div>
+        <button type="button" className="btn btn-ghost btn-sm" style={{ color: "inherit", fontWeight: 600 }} onClick={onCancel}>
+          Stop
+        </button>
+      </div>
+    );
+  }
   const detail =
     p.phase === "discovering"
       ? `Looking for books… ${nf.format(p.found)} found`

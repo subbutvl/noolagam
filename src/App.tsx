@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, nf, onScanFinished, onScanProgress, type ScanProgress, type Sort, type Summary } from "./lib/api";
+import { api, nf, onLibraryUpdated, onScanFinished, onScanProgress, type ScanProgress, type Sort, type Summary } from "./lib/api";
 import { useAppearance } from "./lib/appearance";
 import { Sidebar, type Screen } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
@@ -51,12 +51,16 @@ export default function App() {
       onScanProgress((p) => {
         setProgress(p);
         const now = Date.now();
-        if (now - lastRefresh.current > 1500 && p.phase === "reading") {
+        // Refresh while reading (throttled), and always when a folder finishes,
+        // so new books show before covers are made.
+        const folderDone = p.phase === "done" && p.rootId !== 0;
+        if (folderDone || (now - lastRefresh.current > 1500 && p.phase === "reading")) {
           lastRefresh.current = now;
           setRefreshKey((k) => k + 1);
           loadSummary();
         }
       }),
+      onLibraryUpdated(() => setRefreshKey((k) => k + 1)),
       onScanFinished((err) => {
         setScanning(false);
         if (err) setError(err);
@@ -166,12 +170,13 @@ export default function App() {
                   view={screen.view}
                   refreshKey={refreshKey}
                   offlineRoots={offlineRoots}
+                  dataDir={summary?.dataDir}
                   selectedId={selectedId}
                   onSelect={setSelectedId}
                   onTotal={onTotal}
                 />
               </section>
-              {selectedId !== null && <DetailPanel itemId={selectedId} onClose={() => setSelectedId(null)} />}
+              {selectedId !== null && <DetailPanel itemId={selectedId} dataDir={summary?.dataDir} refreshKey={refreshKey} onClose={() => setSelectedId(null)} />}
             </>
           )}
         </div>

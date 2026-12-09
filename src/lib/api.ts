@@ -1,5 +1,5 @@
 // Typed wrappers around the Rust commands in src-tauri/src/commands.rs.
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type RootInfo = {
@@ -25,7 +25,7 @@ export type Summary = {
 };
 
 export type View = "all" | "ebook" | "comic" | "audiobook" | "reading" | "missing";
-export type Sort = "title" | "author" | "added" | "opened" | "size";
+export type Sort = "title" | "author" | "series" | "added" | "opened" | "size";
 
 export type ItemRow = {
   id: number;
@@ -40,6 +40,9 @@ export type ItemRow = {
   badges: string;
   fingerprint: string | null;
   tracks: number;
+  cover: string | null;
+  series: string | null;
+  seriesIndex: number | null;
 };
 
 export type Page = { total: number; offset: number; items: ItemRow[] };
@@ -64,13 +67,23 @@ export type ItemDetail = {
   readStatus: string;
   rating: number | null;
   addedAt: number;
+  narrators: string[];
+  series: string | null;
+  seriesIndex: number | null;
+  publisher: string | null;
+  published: string | null;
+  pagesOrDuration: number | null;
+  badges: string;
+  tags: string[];
+  categories: string[];
+  cover: string | null;
   files: FileInfo[];
 };
 
 export type ScanProgress = {
   rootId: number;
   rootLabel: string;
-  phase: "resolving" | "discovering" | "reading" | "offline" | "done" | "cancelled" | "error";
+  phase: "resolving" | "discovering" | "reading" | "covers" | "offline" | "done" | "cancelled" | "error";
   found: number;
   done: number;
   new: number;
@@ -102,6 +115,8 @@ export const api = {
 export const onScanProgress = (cb: (p: ScanProgress) => void): Promise<UnlistenFn> =>
   listen<ScanProgress>("scan-progress", (e) => cb(e.payload));
 
+export const onLibraryUpdated = (cb: () => void): Promise<UnlistenFn> => listen("library-updated", () => cb());
+
 export const onScanFinished = (cb: (error: string | null) => void): Promise<UnlistenFn> =>
   listen<string | null>("scan-finished", (e) => cb(e.payload));
 
@@ -118,3 +133,21 @@ export function formatBytes(n: number): string {
 }
 
 export const nf = new Intl.NumberFormat("en-US");
+
+/** URL of a cover in the app's covers folder, via Tauri's asset protocol. */
+export function coverUrl(dataDir: string | undefined, cover: string | null): string | null {
+  if (!dataDir || !cover) return null;
+  return convertFileSrc(`${dataDir}\\covers\\${cover}`);
+}
+
+/** "Ponniyin Selvan #3" */
+export function seriesLabel(series: string | null, index: number | null): string | null {
+  if (!series) return null;
+  return index == null ? series : `${series} #${Number.isInteger(index) ? index : index.toFixed(1)}`;
+}
+
+export function formatDuration(secs: number): string {
+  const h = Math.floor(secs / 3600);
+  const m = Math.round((secs % 3600) / 60);
+  return h ? `${h} h ${m} m` : `${m} m`;
+}

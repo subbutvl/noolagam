@@ -11,6 +11,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::db;
 use crate::error::{Error, Result};
+use crate::extract;
 use crate::scanner::{self, ScanControl};
 use crate::volume;
 
@@ -216,13 +217,21 @@ pub fn start_scan(app: AppHandle, state: State<'_, AppState>, root_ids: Vec<i64>
     state.scan.cancel.store(false, Ordering::SeqCst);
     let ctl = state.scan.clone();
     let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
     std::thread::Builder::new()
         .name("noolagam-scan".into())
         .spawn(move || {
             let emit = |p: &scanner::Progress| {
                 let _ = app.emit("scan-progress", p);
             };
-            let result = scanner::run(&db_path, &root_ids, &ctl, &emit);
+            let mut result = scanner::run(&db_path, &root_ids, &ctl, &emit);
+            // Then covers and PDF checks for anything new or changed.
+            if result.is_ok() && !ctl.cancel.load(Ordering::Relaxed) {
+                let on_batch = || {
+                    let _ = app.emit("library-updated", ());
+                };
+                result = extract::run(&db_path, &data_dir, &ctl, &emit, &on_batch);
+            }
             ctl.running.store(false, Ordering::SeqCst);
             let _ = app.emit(
                 "scan-finished",
@@ -271,6 +280,9 @@ pub struct ItemRow {
     pub badges: String,
     pub fingerprint: Option<String>,
     pub tracks: i64,
+    pub cover: Option<String>,
+    pub series: Option<String>,
+    pub series_index: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -329,6 +341,7 @@ pub fn list_items(state: State<'_, AppState>, query: ListQuery) -> Result<Page> 
         "added" => "i.added_at DESC, i.id DESC",
         "opened" => "i.last_opened_at IS NULL, i.last_opened_at DESC, i.sort_title COLLATE NOCASE",
         "size" => "size DESC",
+        "series" => "i.series IS NULL, i.series COLLATE NOCASE, i.series_index, i.sort_title COLLATE NOCASE",
         _ => "i.sort_title COLLATE NOCASE, i.id",
     };
     let total: i64 = conn.query_row(
@@ -349,7 +362,8 @@ pub fn list_items(state: State<'_, AppState>, query: ListQuery) -> Result<Page> 
                 i.read_status, i.language, i.badges,
                 (SELECT count(*) FROM item_files WHERE item_id = i.id) AS tracks,
                 (SELECT COALESCE(sum(ff.size), 0) FROM item_files x JOIN files ff ON ff.id = x.file_id
-                 WHERE x.item_id = i.id) AS size
+                 WHERE x.item_id = i.id) AS size,
+                f.thumbnail_path, i.series, i.series_index
          FROM items i
          LEFT JOIN files f ON f.id = (SELECT file_id FROM item_files WHERE item_id = i.id
                                       ORDER BY track_no LIMIT 1)
@@ -373,6 +387,9 @@ pub fn list_items(state: State<'_, AppState>, query: ListQuery) -> Result<Page> 
                 language: r.get(10)?,
                 badges: r.get(11)?,
                 tracks: r.get(12)?,
+                cover: r.get(14)?,
+                series: r.get(15)?,
+                series_index: r.get(16)?,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -403,6 +420,16 @@ pub struct ItemDetail {
     pub read_status: String,
     pub rating: Option<i64>,
     pub added_at: i64,
+    pub narrators: Vec<String>,
+    pub series: Option<String>,
+    pub series_index: Option<f64>,
+    pub publisher: Option<String>,
+    pub published: Option<String>,
+    pub pages_or_duration: Option<i64>,
+    pub badges: String,
+    pub tags: Vec<String>,
+    pub categories: Vec<String>,
+    pub cover: Option<String>,
     pub files: Vec<FileInfo>,
 }
 
@@ -410,7 +437,10 @@ pub struct ItemDetail {
 pub fn get_item(state: State<'_, AppState>, id: i64) -> Result<ItemDetail> {
     let conn = state.conn();
     let mut d: ItemDetail = conn.query_row(
-        "SELECT id, kind, title, language, description, read_status, rating, added_at
+        "SELECT id, kind, title, language, description, read_status, rating, added_at,
+                series, series_index, publisher, published, pages_or_duration, badges,
+                (SELECT f.thumbnail_path FROM item_files x JOIN files f ON f.id = x.file_id
+                 WHERE x.item_id = items.id ORDER BY x.track_no LIMIT 1)
          FROM items WHERE id = ?1",
         [id],
         |r| {
@@ -423,6 +453,16 @@ pub fn get_item(state: State<'_, AppState>, id: i64) -> Result<ItemDetail> {
                 read_status: r.get(5)?,
                 rating: r.get(6)?,
                 added_at: r.get(7)?,
+                series: r.get(8)?,
+                series_index: r.get(9)?,
+                publisher: r.get(10)?,
+                published: r.get(11)?,
+                pages_or_duration: r.get(12)?,
+                badges: r.get(13)?,
+                cover: r.get(14)?,
+                narrators: vec![],
+                tags: vec![],
+                categories: vec![],
                 authors: vec![],
                 files: vec![],
             })
@@ -435,6 +475,24 @@ pub fn get_item(state: State<'_, AppState>, id: i64) -> Result<ItemDetail> {
         )?
         .query_map([id], |r| r.get(0))?
         .collect::<std::result::Result<_, _>>()?;
+    d.narrators = conn
+        .prepare(
+            "SELECT p.name FROM item_people ip JOIN people p ON p.id = ip.person_id
+             WHERE ip.item_id = ?1 AND ip.role = 'narrator' ORDER BY ip.position",
+        )?
+        .query_map([id], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    let cats: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT c.name, c.kind FROM item_categories ic JOIN categories c ON c.id = ic.category_id
+             WHERE ic.item_id = ?1 ORDER BY c.kind, c.sort_order, c.name",
+        )?
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (name, kind) in cats {
+        if kind == "tag" { d.tags.push(name) } else { d.categories.push(name) }
+    }
+    #[allow(clippy::type_complexity)]
     let rows: Vec<(i64, i64, String, i64, String, String, Option<String>, i64)> = conn
         .prepare(
             "SELECT f.id, f.root_id, f.rel_path, f.size, f.format, f.status, f.error, x.track_no

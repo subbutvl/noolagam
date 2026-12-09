@@ -1,8 +1,11 @@
 //! Noolagam core: library roots, scanning and the SQLite database.
 
+mod catalog;
 mod commands;
 mod db;
 mod error;
+mod extract;
+mod metadata;
 mod names;
 mod scanner;
 mod volume;
