@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { coverUrl } from "../lib/api";
 import { groupsApi, groupsChanged, memberLabel, typeLabel, type GroupDetail, type GroupSummary, type GroupType, type Member } from "../lib/groups";
 import { isTamil } from "./Cover";
+import { CombineAudiobooks } from "./SelectionPanel";
 
 type Props = {
   groupId: number;
@@ -12,10 +13,13 @@ type Props = {
   /** The group was removed or merged away. */
   onGone: () => void;
   onRenamed: (name: string) => void;
+  /** Its audiobook files were combined into this one audiobook. */
+  onCombined?: (itemId: number) => void;
 };
 
 /** One series or magazine: its books in order, with editing. */
-export function GroupView({ groupId, dataDir, selectedId, onSelect, onOpen, onGone, onRenamed }: Props) {
+export function GroupView({ groupId, dataDir, selectedId, onSelect, onOpen, onGone, onRenamed, onCombined }: Props) {
+  const [combining, setCombining] = useState(false);
   const [g, setG] = useState<GroupDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -185,6 +189,30 @@ export function GroupView({ groupId, dataDir, selectedId, onSelect, onOpen, onGo
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOthers(null)}>
             Cancel
           </button>
+        </div>
+      )}
+      {g.members.length > 1 && g.members.every((m) => m.kind === "audiobook") && (
+        <div className="banner combine-banner">
+          {combining ? (
+            <CombineAudiobooks
+              items={g.members.map((m) => ({ id: m.itemId, kind: m.kind, title: m.title }))}
+              defaultTitle={g.name}
+              onDone={(id) => {
+                setCombining(false);
+                onCombined?.(id);
+              }}
+              onCancel={() => setCombining(false)}
+            />
+          ) : (
+            <>
+              <span>
+                These are separate audio files. To play them straight through as one audiobook, and link it to its ebook, combine them.
+              </span>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setCombining(true)}>
+                Combine into one audiobook
+              </button>
+            </>
+          )}
         </div>
       )}
       {picked.size > 0 && (

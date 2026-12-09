@@ -572,3 +572,32 @@ button.list-row[aria-selected="true"] { background: var(--accentTint); }
 .edit-cats .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .chip-check { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; cursor: pointer; }
 .input-sm { width: 180px; padding: 4px 8px; font-size: 12px; }
+
+/* ---------- Multi-select ---------- */
+.selection-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.selection-list { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; font-size: 13px; border: 1px solid var(--line); border-radius: 8px; }
+.selection-list li { padding: 5px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.selection-list li:last-child { border-bottom: 0; }
+.combine { display: flex; flex-direction: column; gap: 8px; }
+.combine .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.combine .field > span { color: var(--muted); font-size: 12px; }
+.combine-list { margin: 0; padding-left: 22px; font-size: 13px; max-height: 260px; overflow-y: auto; }
+.combine-list li { padding: 2px 0; }
+.combine-list li > * + * { margin-left: 6px; }
+.combine-title { display: inline-block; max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.combine-banner { flex-wrap: wrap; }
+.combine-banner .combine { flex: 1; min-width: 320px; }
+.nav-add { padding: 4px 10px; display: flex; flex-direction: column; gap: 4px; }
+.nav-add .input-sm { width: 100%; }
+.nav-add .error-text { font-size: 12px; }
+.player-back { position: absolute; top: 12px; left: 16px; z-index: 2; }
+
+/* ---------- Reader settings in the header ---------- */
+.reader-bar { flex-wrap: wrap; row-gap: 6px; }
+.reader-title { flex: 1 1 160px; }
+.rsettings { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 6px; border-left: 1px solid rgba(128, 128, 128, 0.25); border-right: 1px solid rgba(128, 128, 128, 0.25); }
+.rinline { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; opacity: 0.9; white-space: nowrap; }
+.rselect { font: inherit; font-size: 12px; padding: 3px 4px; border-radius: 6px; border: 1px solid rgba(128, 128, 128, 0.35); background: transparent; color: inherit; }
+.rselect option { color: #222; }
+.rvalue { min-width: 38px; text-align: center; font-variant-numeric: tabular-nums; }
+.rcheck-inline input { margin: 0; }

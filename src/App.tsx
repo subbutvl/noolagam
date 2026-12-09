@@ -32,6 +32,7 @@ import { openAudiobook } from "./lib/player";
 import { linksApi, type Link, type ListenWith } from "./lib/links";
 import { ReportsView } from "./components/ReportsView";
 import { PurgeMissing } from "./components/MissingTools";
+import { SelectionPanel, type Picked } from "./components/SelectionPanel";
 // Readers load on first use, so the library opens fast and light.
 const ReaderView = lazy(() => import("./components/reader/ReaderView").then((m) => ({ default: m.ReaderView })));
 
@@ -77,6 +78,9 @@ export default function App() {
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  // Several books picked with Ctrl or Shift click.
+  const [picked, setPicked] = useState<Picked[]>([]);
+  const pickedIds = useMemo(() => new Set(picked.map((p) => p.id)), [picked]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [readingId, setReadingId] = useState<number | null>(null);
   const [readingAt, setReadingAt] = useState<string | null>(null);
@@ -260,6 +264,7 @@ export default function App() {
         screen={screen}
         summary={summary}
         onNavigate={(s) => {
+          setPicked([]);
           setScreen(s);
           setSelectedId(null);
         }}
@@ -334,6 +339,11 @@ export default function App() {
                     onOpen={openItem}
                     onGone={() => setScreen(prevScreen)}
                     onRenamed={(name) => setScreen({ ...screen, name })}
+                    onCombined={(id) => {
+                      setScreen(prevScreen);
+                      setSelectedId(id);
+                      setRefreshKey((k) => k + 1);
+                    }}
                   />
                 ) : (
                   <SuggestionsView dataDir={summary?.dataDir} onOpenGroup={openGroup} />
@@ -413,14 +423,28 @@ export default function App() {
                   dataDir={summary?.dataDir}
                   selectedId={selectedId}
                   onSelect={setSelectedId}
+                  multi={pickedIds}
+                  onMulti={setPicked}
                   onOpen={openItem}
                   onTotal={onTotal}
                   stack={stack}
                   onOpenGroup={openGroup}
                 />
               </section>
-              {selectedId !== null && (
-                <DetailPanel itemId={selectedId} dataDir={summary?.dataDir} refreshKey={refreshKey} onClose={() => setSelectedId(null)} onOpen={openItem} onOpenGroup={openGroup} />
+              {picked.length > 1 ? (
+                <SelectionPanel
+                  items={picked}
+                  onClear={() => setPicked([])}
+                  onCombined={(id) => {
+                    setPicked([]);
+                    setSelectedId(id);
+                    setRefreshKey((k) => k + 1);
+                  }}
+                />
+              ) : (
+                selectedId !== null && (
+                  <DetailPanel itemId={selectedId} dataDir={summary?.dataDir} refreshKey={refreshKey} onClose={() => setSelectedId(null)} onOpen={openItem} onOpenGroup={openGroup} />
+                )
               )}
             </>
           )}

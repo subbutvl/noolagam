@@ -28,7 +28,7 @@ export function ReaderView({ itemId, startAt, listen, dataDir, onClose }: Props)
   const [error, setError] = useState<string | null>(null);
   const [loc, setLoc] = useState<Location | null>(null);
   const [toc, setToc] = useState<TocEntry[]>([]);
-  const [panel, setPanel] = useState<"toc" | "settings" | "notes" | "pairs" | null>(null);
+  const [panel, setPanel] = useState<"toc" | "notes" | "pairs" | null>(null);
   const [pairs, setPairs] = useState<Paired[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [pairName, setPairName] = useState("");
@@ -280,6 +280,16 @@ export function ReaderView({ itemId, startAt, listen, dataDir, onClose }: Props)
             {book?.pages ? <PageJump pages={book.pages} onJump={(p) => viewer.current?.goTo(`page:${p}`)} /> : null}
           </div>
         )}
+        <HeaderSettings
+          kind={kind}
+          settings={settings}
+          hasOwn={own != null}
+          onChange={saveSettings}
+          onResetOwn={() => {
+            setOwn(null);
+            readerApi.setSettings(itemId, null).catch(() => {});
+          }}
+        />
         <button type="button" className="rbtn" aria-pressed={!!bookmarkHere} onClick={toggleBookmark} disabled={!loc} aria-label={bookmarkHere ? "Remove bookmark" : "Bookmark this page"}>
           <svg width="14" height="16" viewBox="0 0 14 18" aria-hidden="true">
             <path d="M1 1h12v16l-6-4-6 4z" fill={bookmarkHere ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
@@ -298,9 +308,6 @@ export function ReaderView({ itemId, startAt, listen, dataDir, onClose }: Props)
             Contents
           </button>
         )}
-        <button type="button" className="rbtn" aria-pressed={panel === "settings"} onClick={() => setPanel(panel === "settings" ? null : "settings")} aria-label="Reading settings">
-          Aa
-        </button>
       </header>
 
       {legacy && (
@@ -483,18 +490,6 @@ export function ReaderView({ itemId, startAt, listen, dataDir, onClose }: Props)
             </ol>
           </aside>
         )}
-        {panel === "settings" && (
-          <SettingsPanel
-            kind={kind}
-            settings={settings}
-            hasOwn={own != null}
-            onChange={saveSettings}
-            onResetOwn={() => {
-              setOwn(null);
-              readerApi.setSettings(itemId, null).catch(() => {});
-            }}
-          />
-        )}
       </div>
 
       {listen && <Player dataDir={dataDir} inReader />}
@@ -564,7 +559,8 @@ function PageJump({ pages, onJump }: { pages: number; onJump: (p: number) => voi
   );
 }
 
-function SettingsPanel({
+/** Reading settings in a bar under the title, always in reach. */
+function HeaderSettings({
   kind,
   settings: s,
   hasOwn,
@@ -578,28 +574,25 @@ function SettingsPanel({
   onResetOwn: () => void;
 }) {
   const [onlyThis, setOnlyThis] = useState(hasOwn);
+  useEffect(() => setOnlyThis(hasOwn), [hasOwn]);
   const set = (p: Partial<ReaderSettings>) => onChange(p, onlyThis);
-  const seg = <T extends string>(value: T, options: [T, string][], f: (v: T) => void, label: string) => (
-    <div className="seg" role="group" aria-label={label}>
-      {options.map(([v, t]) => (
-        <button key={v} type="button" aria-pressed={value === v} onClick={() => f(v)}>
-          {t}
-        </button>
-      ))}
-    </div>
-  );
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
   return (
-    <aside className="reader-panel" aria-label="Reading settings">
-      <h2>Reading settings</h2>
-      <label className="rfield">
+    <div className="rsettings" role="group" aria-label="Reading settings">
+      <label className="rinline">
         Theme
-        {seg(s.theme, [["light", "Light"], ["sepia", "Sepia"], ["dark", "Dark"], ["app", "Match app"]], (theme) => set({ theme }), "Theme")}
+        <select className="rselect" value={s.theme} onChange={(e) => set({ theme: e.target.value as Resolved["theme"] })}>
+          <option value="light">Light</option>
+          <option value="sepia">Sepia</option>
+          <option value="dark">Dark</option>
+          <option value="app">Match app</option>
+        </select>
       </label>
       {kind === "ebook" && (
         <>
-          <label className="rfield">
+          <label className="rinline">
             Font
-            <select className="select" value={s.font} onChange={(e) => set({ font: e.target.value })}>
+            <select className="rselect" value={s.font} onChange={(e) => set({ font: e.target.value })}>
               {FONTS.map(([v, t]) => (
                 <option key={v} value={v}>
                   {t}
@@ -607,33 +600,50 @@ function SettingsPanel({
               ))}
             </select>
           </label>
-          <label className="rfield">
-            Text size · {s.size}%
-            <input type="range" min={70} max={220} step={10} value={s.size} onChange={(e) => set({ size: Number(e.target.value) })} />
+          <span className="rinline" role="group" aria-label="Text size">
+            <button type="button" className="rbtn" onClick={() => set({ size: clamp(s.size - 10, 70, 220) })} aria-label="Smaller text" disabled={s.size <= 70}>
+              A−
+            </button>
+            <span className="rvalue">{s.size}%</span>
+            <button type="button" className="rbtn" onClick={() => set({ size: clamp(s.size + 10, 70, 220) })} aria-label="Larger text" disabled={s.size >= 220}>
+              A+
+            </button>
+          </span>
+          <label className="rinline">
+            Spacing
+            <select className="rselect" value={s.lineHeight.toFixed(1)} onChange={(e) => set({ lineHeight: Number(e.target.value) })}>
+              {[1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.2, 2.4].map((v) => (
+                <option key={v} value={v.toFixed(1)}>
+                  {v.toFixed(1)}
+                </option>
+              ))}
+            </select>
           </label>
-          <label className="rfield">
-            Line spacing · {s.lineHeight.toFixed(1)}
-            <input type="range" min={1} max={2.4} step={0.1} value={s.lineHeight} onChange={(e) => set({ lineHeight: Number(e.target.value) })} />
+          <label className="rinline">
+            Margins
+            <select className="rselect" value={String(s.margin)} onChange={(e) => set({ margin: Number(e.target.value) })}>
+              {[...new Set([0, 2, 4, 6, 8, 10, 14, 20, s.margin])].sort((a, b) => a - b).map((v) => (
+                <option key={v} value={String(v)}>
+                  {v}%
+                </option>
+              ))}
+            </select>
           </label>
-          <label className="rfield">
-            Margins · {s.margin}%
-            <input type="range" min={0} max={20} step={1} value={s.margin} onChange={(e) => set({ margin: Number(e.target.value) })} />
-          </label>
-          <label className="rfield">
-            Pages
-            {seg(s.layout, [["single", "One page"], ["double", "Two pages"]], (layout) => set({ layout }), "Pages")}
-          </label>
+          <button type="button" className="rbtn" aria-pressed={s.layout === "double"} onClick={() => set({ layout: s.layout === "double" ? "single" : "double" })}>
+            Two pages
+          </button>
         </>
       )}
-      <label className="rcheck">
+      <label className="rinline rcheck-inline">
         <input type="checkbox" checked={onlyThis} onChange={(e) => setOnlyThis(e.target.checked)} />
-        Changes apply to this book only
+        This book only
       </label>
       {hasOwn && (
-        <button type="button" className="btn btn-sm" onClick={onResetOwn}>
-          Use my usual settings for this book
+        <button type="button" className="rbtn" onClick={onResetOwn} title="Use my usual settings for this book">
+          Use usual settings
         </button>
       )}
-    </aside>
+    </div>
   );
 }
+

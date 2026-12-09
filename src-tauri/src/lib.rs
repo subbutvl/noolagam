@@ -11,6 +11,7 @@ mod error;
 mod extract;
 mod backup;
 mod edit;
+mod combine;
 mod groups;
 mod missing;
 mod reports;
@@ -90,11 +91,16 @@ pub fn run() {
             reports::clear_sessions,
             reports::save_csv,
             edit::save_item_edit,
+            edit::create_category,
+            edit::rename_category,
+            edit::delete_category,
+            edit::add_to_category,
             edit::get_edited_fields,
             edit::revert_item_edits,
             missing::missing_info,
             missing::purge_missing,
             missing::locate_file,
+            combine::combine_audiobooks,
             links::links_for_item,
             links::link_items,
             links::unlink_items,

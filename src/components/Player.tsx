@@ -60,6 +60,13 @@ export function Player({ dataDir, inReader = false }: { dataDir: string | undefi
   const b = p.book;
   const cover = b ? coverUrl(dataDir, b.cover) : null;
   useEffect(() => setMediaArtwork(cover), [cover]);
+  // Escape leaves the big player, like the reader.
+  useEffect(() => {
+    if (!p.expanded || inReader) return;
+    const k = (e: KeyboardEvent) => e.key === "Escape" && setExpanded(false);
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [p.expanded, inReader]);
   useEffect(() => {
     if (p.sleep.kind !== "minutes") return;
     const t = setInterval(() => setNow(Date.now()), 15000);
@@ -152,6 +159,9 @@ export function Player({ dataDir, inReader = false }: { dataDir: string | undefi
 
       {p.expanded && b && !inReader && (
         <div className="player-panel" role="dialog" aria-label={`Now playing: ${b.title}`}>
+          <button type="button" className="btn btn-ghost btn-sm player-back" onClick={() => setExpanded(false)} aria-label="Back to library">
+            ← Library
+          </button>
           <div className="player-main">
             <div className="player-cover" style={cover ? { backgroundImage: `url("${cover}")` } : undefined} />
             <h2 lang={isTamil(b.title) ? "ta" : undefined}>{b.title}</h2>

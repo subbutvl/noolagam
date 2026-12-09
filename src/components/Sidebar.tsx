@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import type { CategoryCount, Summary, View } from "../lib/api";
 import { nf } from "../lib/api";
 import { isTamil } from "./Cover";
@@ -13,10 +14,26 @@ export type Screen =
 
 type Props = { screen: Screen; summary: Summary | null; onNavigate: (s: Screen) => void };
 
-const TAGS_SHOWN = 8;
-
 export function Sidebar({ screen, summary, onNavigate }: Props) {
-  const [allTags, setAllTags] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [catError, setCatError] = useState<string | null>(null);
+  const addCategory = () => {
+    const name = newName.trim();
+    if (!name) {
+      setAdding(false);
+      return;
+    }
+    invoke<number>("create_category", { name })
+      .then((id) => {
+        setAdding(false);
+        setNewName("");
+        setCatError(null);
+        window.dispatchEvent(new Event("groups-changed"));
+        onNavigate({ kind: "library", view: "all", category: { id, name, kind: "category" } });
+      })
+      .catch((e) => setCatError(String(e)));
+  };
   const isActive = (target: Screen) => {
     if (screen.kind !== target.kind) return false;
     if (screen.kind === "settings" || screen.kind === "suggestions" || screen.kind === "duplicates" || screen.kind === "reports") return true;
@@ -42,9 +59,6 @@ export function Sidebar({ screen, summary, onNavigate }: Props) {
 
   const s = summary;
   const categories = s?.categories.filter((c) => c.kind === "category") ?? [];
-  // Most used tags first.
-  const tags = (s?.categories.filter((c) => c.kind === "tag") ?? []).sort((a, b) => b.count - a.count);
-  const shownTags = allTags ? tags : tags.slice(0, TAGS_SHOWN);
 
   return (
     <nav className="sidebar" aria-label="Library">
@@ -69,24 +83,37 @@ export function Sidebar({ screen, summary, onNavigate }: Props) {
           {s && s.magazines > 0 && item("Magazine groups", { kind: "library", view: "magazines" }, s.magazines)}
         </div>
 
-        {categories.length > 0 && (
-          <div className="nav-section">
-            <div className="nav-title">Categories</div>
-            {categories.map(catItem)}
-          </div>
-        )}
-
-        {tags.length > 0 && (
-          <div className="nav-section">
-            <div className="nav-title">Tags</div>
-            {shownTags.map(catItem)}
-            {tags.length > TAGS_SHOWN && (
-              <button type="button" className="nav-item nav-more" onClick={() => setAllTags((v) => !v)}>
-                {allTags ? "Fewer tags" : `All ${nf.format(tags.length)} tags`}
-              </button>
-            )}
-          </div>
-        )}
+        <div className="nav-section">
+          <div className="nav-title">Categories</div>
+          {categories.map(catItem)}
+          {adding ? (
+            <form
+              className="nav-add"
+              onSubmit={(e) => {
+                e.preventDefault();
+                addCategory();
+              }}
+            >
+              <input
+                className="input input-sm"
+                autoFocus
+                value={newName}
+                onChange={(e) => {
+                  setNewName(e.target.value);
+                  setCatError(null);
+                }}
+                onKeyDown={(e) => e.key === "Escape" && setAdding(false)}
+                placeholder="Category name"
+                aria-label="New category name"
+              />
+              {catError && <div className="error-text">{catError}</div>}
+            </form>
+          ) : (
+            <button type="button" className="nav-item nav-more" onClick={() => setAdding(true)}>
+              + New category
+            </button>
+          )}
+        </div>
 
         <div className="nav-section">
           <div className="nav-title">Tools</div>
