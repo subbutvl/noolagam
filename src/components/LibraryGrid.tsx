@@ -19,6 +19,9 @@ type Props = {
   dataDir: string | undefined;
   selectedId: number | null;
   onSelect: (id: number) => void;
+  /** Ctrl or Shift click: several books at once (empty clears). */
+  multi?: Set<number>;
+  onMulti?: (items: { id: number; kind: string; title: string }[]) => void;
   /** Double-click or Enter: open the reader. */
   onOpen: (id: number, kind: string) => void;
   onTotal: (n: number) => void;
@@ -45,6 +48,8 @@ export function LibraryGrid({
   dataDir,
   selectedId,
   onSelect,
+  multi,
+  onMulti,
   onOpen,
   onTotal,
   stack = false,
@@ -141,6 +146,38 @@ export function LibraryGrid({
 
   const itemAt = (i: number): ItemRow | undefined => pages.get(Math.floor(i / PAGE))?.[i % PAGE];
 
+  // Ctrl click toggles a book, Shift click takes the run from the last one clicked.
+  const anchor = useRef<number | null>(null);
+  const loaded = () =>
+    [...pages.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .flatMap(([, items]) => items)
+      .filter((x) => x.groupId == null);
+  const pick = (e: React.MouseEvent, item: ItemRow) => {
+    const all = loaded();
+    const brief = (x: ItemRow) => ({ id: x.id, kind: x.kind, title: x.title });
+    if (onMulti && (e.ctrlKey || e.metaKey)) {
+      const cur = new Set(multi && multi.size ? multi : selectedId != null ? [selectedId] : []);
+      if (cur.has(item.id)) cur.delete(item.id);
+      else cur.add(item.id);
+      anchor.current = item.id;
+      onMulti(all.filter((x) => cur.has(x.id)).map(brief));
+      return;
+    }
+    if (onMulti && e.shiftKey && (anchor.current ?? selectedId) != null) {
+      const from = all.findIndex((x) => x.id === (anchor.current ?? selectedId));
+      const to = all.findIndex((x) => x.id === item.id);
+      if (from >= 0 && to >= 0) {
+        onMulti(all.slice(Math.min(from, to), Math.max(from, to) + 1).map(brief));
+        return;
+      }
+    }
+    anchor.current = item.id;
+    onMulti?.([]);
+    onSelect(item.id);
+  };
+  const isSel = (id: number) => id === selectedId || !!multi?.has(id);
+
   const isOffline = (item: ItemRow) => item.rootId != null && offlineRoots.has(item.rootId);
 
   if (isList) {
@@ -190,9 +227,9 @@ export function LibraryGrid({
                 type="button"
                 role="row"
                 className={`list-row${item.status === "missing" ? " missing" : ""}`}
-                aria-selected={item.id === selectedId}
+                aria-selected={isSel(item.id)}
                 style={{ top: row.start }}
-                onClick={() => onSelect(item.id)}
+                onClick={(e) => pick(e, item)}
                 onDoubleClick={() => onOpen(item.id, item.kind)}
               >
                 <span role="gridcell" className="list-title" lang={isTamil(item.title) ? "ta" : undefined} title={item.title}>
@@ -273,8 +310,8 @@ export function LibraryGrid({
                   type="button"
                   role="gridcell"
                   className={`tile${item.status === "missing" ? " missing" : ""}`}
-                  aria-selected={item.id === selectedId}
-                  onClick={() => onSelect(item.id)}
+                  aria-selected={isSel(item.id)}
+                  onClick={(e) => pick(e, item)}
                   onDoubleClick={() => onOpen(item.id, item.kind)}
                 >
                   <Cover

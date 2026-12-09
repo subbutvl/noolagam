@@ -238,7 +238,7 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen, onOp
         <LinksSection itemId={item.id} kind={item.kind} title={item.title} dataDir={dataDir} onListen={() => onOpen(item.id, item.kind)} onSolo={() => onOpen(item.id, item.kind, undefined, true)} />
       )}
       <Adaptations itemId={item.id} bookTitle={item.title} onChanged={() => window.dispatchEvent(new Event("groups-changed"))} />
-      {adding && <AddToGroup itemId={item.id} suggestedName={item.series ?? ""} onDone={() => setAdding(false)} onError={(e) => setError(e)} />}
+      {adding && <AddToGroup itemIds={[item.id]} suggestedName={item.series ?? ""} onDone={() => setAdding(false)} onError={(e) => setError(e)} />}
       {notes.length > 0 && (
         <section className="detail-notes" aria-label="Notes and bookmarks">
           <div className="detail-notes-head">
@@ -278,7 +278,7 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen, onOp
   );
 }
 
-function AddToGroup({ itemId, suggestedName, onDone, onError }: { itemId: number; suggestedName: string; onDone: () => void; onError: (e: string) => void }) {
+export function AddToGroup({ itemIds, suggestedName, onDone, onError }: { itemIds: number[]; suggestedName: string; onDone: () => void; onError: (e: string) => void }) {
   const [list, setList] = useState<GroupSummary[]>([]);
   const [choice, setChoice] = useState("");
   const [name, setName] = useState(suggestedName);
@@ -298,7 +298,7 @@ function AddToGroup({ itemId, suggestedName, onDone, onError }: { itemId: number
       className="add-group"
       onSubmit={(e) => {
         e.preventDefault();
-        const p = choice === "new" || !choice ? groupsApi.create(type, name, [itemId]) : groupsApi.add(Number(choice), [itemId]);
+        const p = choice === "new" || !choice ? groupsApi.create(type, name, itemIds) : groupsApi.add(Number(choice), itemIds);
         p.then(done).catch((err) => onError(String(err)));
       }}
     >

@@ -1,7 +1,7 @@
 //! Edit details by hand. Every changed field is recorded in edited_fields,
 //! so later scans never overwrite it; Revert hands it back to the file.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use tauri::State;
 
@@ -207,8 +207,94 @@ mod tests {
         assert_eq!(people(&c, 1, "author").unwrap(), vec!["Kalki Krishnamurthy"]);
         assert_eq!(cats(&c, 1, "category").unwrap(), vec!["Fiction"]);
         assert!(save(&mut c, 1, &ItemEdit { title: "  ".into(), ..e.clone() }).is_err());
+        // Custom categories: no duplicates, no empty names.
+        assert!(create_category_in(&c, "Kalki's novels").unwrap() > 0);
+        assert!(create_category_in(&c, "kalki's NOVELS").is_err());
+        assert!(create_category_in(&c, "  ").is_err());
         // Search finds the new title.
         let n: i64 = c.query_row("SELECT count(*) FROM items_fts WHERE items_fts MATCH 'Selvan'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
     }
+}
+
+// ---------- Custom categories ----------
+
+fn category_name(name: &str) -> Result<String> {
+    let n = name.trim();
+    if n.is_empty() {
+        return Err(Error::msg("Give the category a name."));
+    }
+    if n.chars().count() > 60 {
+        return Err(Error::msg("Keep the name under 60 characters."));
+    }
+    Ok(n.to_string())
+}
+
+pub fn create_category_in(conn: &Connection, name: &str) -> Result<i64> {
+    let n = category_name(name)?;
+    let exists: Option<i64> = conn
+        .query_row("SELECT id FROM categories WHERE kind = 'category' AND name = ?1 COLLATE NOCASE", [&n], |r| r.get(0))
+        .optional()?;
+    if exists.is_some() {
+        return Err(Error::msg(format!("There's already a category called {n}.")));
+    }
+    catalog::category_id(conn, &n, "category")
+}
+
+#[tauri::command]
+pub fn create_category(state: State<'_, AppState>, name: String) -> Result<i64> {
+    create_category_in(&state.conn(), &name)
+}
+
+#[tauri::command]
+pub fn rename_category(state: State<'_, AppState>, id: i64, name: String) -> Result<()> {
+    let n = category_name(&name)?;
+    let conn = state.conn();
+    let clash: Option<i64> = conn
+        .query_row("SELECT id FROM categories WHERE kind = 'category' AND name = ?1 COLLATE NOCASE AND id <> ?2", params![n, id], |r| r.get(0))
+        .optional()?;
+    if clash.is_some() {
+        return Err(Error::msg(format!("There's already a category called {n}.")));
+    }
+    conn.execute("UPDATE categories SET name = ?1 WHERE id = ?2", params![n, id])?;
+    let items: Vec<i64> = {
+        let mut stmt = conn.prepare("SELECT item_id FROM item_categories WHERE category_id = ?1")?;
+        let v = stmt.query_map([id], |r| r.get(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+        v
+    };
+    for i in items {
+        catalog::reindex(&conn, i)?;
+    }
+    Ok(())
+}
+
+/// Removes the category; its books stay in the library.
+#[tauri::command]
+pub fn delete_category(state: State<'_, AppState>, id: i64) -> Result<()> {
+    let conn = state.conn();
+    let items: Vec<i64> = {
+        let mut stmt = conn.prepare("SELECT item_id FROM item_categories WHERE category_id = ?1")?;
+        let v = stmt.query_map([id], |r| r.get(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+        v
+    };
+    conn.execute("DELETE FROM folder_category_rules WHERE category_id = ?1", [id]).ok();
+    conn.execute("DELETE FROM categories WHERE id = ?1", [id])?;
+    for i in items {
+        catalog::reindex(&conn, i)?;
+    }
+    Ok(())
+}
+
+/// Adds several books to one category (from a multi-selection).
+#[tauri::command]
+pub fn add_to_category(state: State<'_, AppState>, category_id: i64, item_ids: Vec<i64>) -> Result<()> {
+    let mut conn = state.conn();
+    let tx = conn.transaction()?;
+    for i in item_ids {
+        tx.execute("INSERT OR IGNORE INTO item_categories (item_id, category_id) VALUES (?1, ?2)", params![i, category_id])?;
+        tx.execute("INSERT OR IGNORE INTO edited_fields (item_id, field) VALUES (?1, 'categories')", [i])?;
+        catalog::reindex(&tx, i)?;
+    }
+    tx.commit()?;
+    Ok(())
 }

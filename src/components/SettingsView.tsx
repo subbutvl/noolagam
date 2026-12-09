@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { api, nf, type FolderRule, type Summary } from "../lib/api";
 import type { Appearance } from "../lib/appearance";
 import { BackupSection } from "./BackupSection";
+import { CategoriesCard } from "./CategoriesCard";
 
 type Props = {
   summary: Summary | null;
@@ -143,6 +144,8 @@ export function SettingsView({ summary, appearance, onAppearance, onChanged, sca
         </div>
         {error && <p className="error-text">{error}</p>}
       </section>
+
+      <CategoriesCard categories={summary?.categories ?? []} />
 
       <section className="card" aria-labelledby="s-rules">
         <h2 id="s-rules">Folder categories</h2>

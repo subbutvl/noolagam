@@ -270,7 +270,7 @@ fn scan_root(
         let tx = conn.transaction()?;
         for c in &cands[i..end] {
             let dir = parent_rel(&c.rel);
-            let track = if audio_dirs.contains_key(&dir) {
+            let track = if is_track(&c.format) && audio_dirs.contains_key(&dir) {
                 let n = track_counter.entry(dir.clone()).or_insert(0);
                 *n += 1;
                 Some(*n)
@@ -424,7 +424,8 @@ fn process_file(
     let file_id = tx.last_insert_rowid();
 
     let dir = parent_rel(&c.rel);
-    if let Some(folder_name) = audio_dirs.get(&dir) {
+    // Only the audio tracks join the folder's audiobook; an ebook beside them stays its own book.
+    if let Some(folder_name) = audio_dirs.get(&dir).filter(|_| is_track(&c.format)) {
         // A folder of tracks is one audiobook. The first new track names it;
         // every track adds its length to the total.
         let (item_id, created) = match dir_items.get(&dir) {
@@ -609,11 +610,15 @@ fn parent_rel(rel: &str) -> String {
 
 /// Map of folder (relative) -> display name for folders that are one audiobook:
 /// two or more mp3/m4a files and no other supported files.
+fn is_track(format: &str) -> bool {
+    format == "mp3" || format == "m4a"
+}
+
 fn audiobook_folders(cands: &[Candidate]) -> HashMap<String, String> {
     let mut stats: HashMap<String, (u32, u32)> = HashMap::new();
     for c in cands {
         let e = stats.entry(parent_rel(&c.rel)).or_default();
-        if c.format == "mp3" || c.format == "m4a" {
+        if is_track(&c.format) {
             e.0 += 1;
         } else {
             e.1 += 1;
@@ -621,7 +626,9 @@ fn audiobook_folders(cands: &[Candidate]) -> HashMap<String, String> {
     }
     stats
         .into_iter()
-        .filter(|(dir, (audio, other))| *audio >= 2 && *other == 0 && !dir.is_empty())
+        // The ebook, a PDF or an .m4b kept next to the chapter files doesn't
+        // stop them being one audiobook; those stay books of their own.
+        .filter(|(dir, (audio, _other))| *audio >= 2 && !dir.is_empty())
         .map(|(dir, _)| {
             let name = dir.rsplit(['\\', '/']).next().unwrap_or(&dir).to_string();
             (dir, name)
@@ -689,6 +696,25 @@ mod tests {
 
     fn count(db_path: &Path, sql: &str) -> i64 {
         db::open(db_path).unwrap().query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn chapter_files_beside_the_ebook_are_one_audiobook() {
+        let (tmp, db_path) = setup();
+        let lib = tmp.path.join("lib");
+        let book = lib.join("Ponniyin Selvan");
+        fs::create_dir_all(&book).unwrap();
+        crate::metadata::tests::make_epub(&book.join("Ponniyin Selvan.epub"), "<dc:title>Ponniyin Selvan</dc:title>", None);
+        fs::write(book.join("01.mp3"), b"one").unwrap();
+        fs::write(book.join("02.mp3"), b"two").unwrap();
+        let root = add_root(&db_path, &lib);
+        run(&db_path, &[root], &ScanControl::default(), &|_| {}).unwrap();
+        assert_eq!(count(&db_path, "SELECT count(*) FROM items WHERE kind = 'audiobook'"), 1);
+        assert_eq!(count(&db_path, "SELECT count(*) FROM items WHERE kind = 'ebook'"), 1);
+        assert_eq!(
+            count(&db_path, "SELECT count(*) FROM item_files x JOIN items i ON i.id = x.item_id WHERE i.kind = 'audiobook'"),
+            2
+        );
     }
 
     #[test]
