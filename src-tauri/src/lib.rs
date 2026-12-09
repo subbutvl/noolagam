@@ -7,6 +7,7 @@ mod db;
 mod drives;
 mod error;
 mod extract;
+mod groups;
 mod metadata;
 mod names;
 mod notes;
@@ -73,6 +74,20 @@ pub fn run() {
             reader::open_audiobook,
             tray::set_now_playing,
             notes::list_notes,
+            groups::list_groups,
+            groups::get_group,
+            groups::suggest_groups,
+            groups::accept_groups,
+            groups::remove_group,
+            groups::update_group,
+            groups::create_group,
+            groups::add_to_group,
+            groups::remove_from_group,
+            groups::reorder_group,
+            groups::set_group_member,
+            groups::merge_groups,
+            groups::split_group,
+            groups::groups_for_item,
             notes::add_note,
             notes::update_note,
             notes::delete_note,

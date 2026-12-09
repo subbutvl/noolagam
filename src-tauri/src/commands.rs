@@ -54,6 +54,9 @@ pub struct Summary {
     pub audiobooks: i64,
     pub missing: i64,
     pub errors: i64,
+    pub series: i64,
+    pub magazines: i64,
+    pub suggestions: i64,
     pub roots: Vec<RootInfo>,
     pub categories: Vec<CategoryCount>,
     pub data_dir: String,
@@ -132,6 +135,9 @@ pub fn library_summary(state: State<'_, AppState>) -> Result<Summary> {
                WHERE x.item_id = i.id AND f.status <> 'missing')",
         )?,
         errors: count("SELECT count(*) FROM files WHERE status = 'error'")?,
+        series: count("SELECT count(*) FROM groups g WHERE status = 'accepted' AND type = 'series' AND EXISTS (SELECT 1 FROM group_members WHERE group_id = g.id)")?,
+        magazines: count("SELECT count(*) FROM groups g WHERE status = 'accepted' AND type = 'magazine' AND EXISTS (SELECT 1 FROM group_members WHERE group_id = g.id)")?,
+        suggestions: count("SELECT count(*) FROM groups g WHERE status = 'suggested' AND EXISTS (SELECT 1 FROM group_members WHERE group_id = g.id)")?,
         roots: list_roots(&conn)?,
         categories: list_categories(&conn)?,
         data_dir: state.data_dir.to_string_lossy().into_owned(),
@@ -265,6 +271,14 @@ pub fn spawn_scan(
                 let _ = app.emit("scan-progress", p);
             };
             let mut result = scanner::run(&db_path, &root_ids, &ctl, &emit);
+            // Suggest series and magazine groups from what the scan found.
+            if result.is_ok() {
+                if let Ok(conn) = db::open(&db_path) {
+                    if let Err(e) = crate::groups::suggest(&conn) {
+                        eprintln!("group suggestions failed: {e}");
+                    }
+                }
+            }
             // Then covers and PDF checks for anything new or changed.
             if result.is_ok() && !ctl.cancel.load(Ordering::Relaxed) {
                 let on_batch = || {
@@ -303,6 +317,12 @@ pub struct ListQuery {
     /// A category or tag from the sidebar.
     pub category_id: Option<i64>,
     pub filters: Filters,
+    /// Show each accepted group as one tile (ignored while searching).
+    #[serde(default)]
+    pub stack: bool,
+    /// The books of one group, in the group's order.
+    #[serde(default)]
+    pub group_id: Option<i64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -411,6 +431,11 @@ pub struct ItemRow {
     pub size: i64,
     pub added_at: i64,
     pub rating: Option<i64>,
+    /// Set when this row stands for a whole group.
+    pub group_id: Option<i64>,
+    pub group_name: Option<String>,
+    pub group_type: Option<String>,
+    pub group_count: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -445,7 +470,10 @@ fn search_clauses(search: &str) -> (Vec<String>, Vec<String>) {
 
 #[tauri::command]
 pub fn list_items(state: State<'_, AppState>, query: ListQuery) -> Result<Page> {
-    let conn = state.conn();
+    list_page(&state.conn(), &query)
+}
+
+pub fn list_page(conn: &Connection, query: &ListQuery) -> Result<Page> {
     let (mut wheres, args) = search_clauses(&query.search);
     match query.view.as_str() {
         "ebook" => wheres.push("i.kind IN ('ebook', 'magazine_issue')".into()),
@@ -453,7 +481,15 @@ pub fn list_items(state: State<'_, AppState>, query: ListQuery) -> Result<Page> 
         "audiobook" => wheres.push("i.kind = 'audiobook'".into()),
         "reading" => wheres.push("i.read_status = 'reading'".into()),
         "missing" => wheres.push(MISSING_SQL.into()),
+        "series" | "magazines" => wheres.push(format!(
+            "i.id IN (SELECT m.item_id FROM group_members m JOIN groups g ON g.id = m.group_id
+                      WHERE g.status = 'accepted' AND g.type = '{}')",
+            if query.view == "series" { "series" } else { "magazine" }
+        )),
         _ => {}
+    }
+    if let Some(g) = query.group_id {
+        wheres.push(format!("i.id IN (SELECT item_id FROM group_members WHERE group_id = {g})"));
     }
     if let Some(c) = query.category_id {
         wheres.push(format!("i.id IN (SELECT item_id FROM item_categories WHERE category_id = {c})"));
@@ -466,7 +502,26 @@ pub fn list_items(state: State<'_, AppState>, query: ListQuery) -> Result<Page> 
     };
     // Continue reading always lists the most recently opened first.
     let sort = if query.view == "reading" { "opened" } else { query.sort.as_str() };
+    let grouped_view = matches!(query.view.as_str(), "series" | "magazines");
+    let stack = query.group_id.is_none() && (query.stack || grouped_view) && query.search.trim().is_empty() && query.view != "reading";
+    let gid_sql = if stack {
+        let only = match query.view.as_str() {
+            "series" => "AND g.type = 'series'",
+            "magazines" => "AND g.type = 'magazine'",
+            _ => "",
+        };
+        format!(
+            "(SELECT min(m.group_id) FROM group_members m JOIN groups g ON g.id = m.group_id
+              WHERE m.item_id = i.id AND g.status = 'accepted' {only})"
+        )
+    } else {
+        "NULL".to_string()
+    };
     let order = match sort {
+        _ if query.group_id.is_some() => {
+            "vm.issue_date IS NULL, vm.issue_date, vm.position IS NULL, vm.position, i.sort_title COLLATE NOCASE"
+        }
+        "title" | "series" if stack => "COALESCE(gg.name, i.sort_title) COLLATE NOCASE, i.id",
         "author" => "author_sort IS NULL, author_sort COLLATE NOCASE, i.sort_title COLLATE NOCASE",
         "added" => "i.added_at DESC, i.id DESC",
         "opened" => "i.last_opened_at IS NULL, i.last_opened_at DESC, i.sort_title COLLATE NOCASE",
@@ -474,15 +529,29 @@ pub fn list_items(state: State<'_, AppState>, query: ListQuery) -> Result<Page> 
         "series" => "i.series IS NULL, i.series COLLATE NOCASE, i.series_index, i.sort_title COLLATE NOCASE",
         _ => "i.sort_title COLLATE NOCASE, i.id",
     };
+    let ranked = format!(
+        "WITH base AS (SELECT i.*, {gid_sql} AS gid FROM items i {where_sql}),
+         ranked AS (
+           SELECT b.*,
+                  ROW_NUMBER() OVER (PARTITION BY b.gid ORDER BY gm.issue_date IS NULL, gm.issue_date,
+                                     gm.position IS NULL, gm.position, b.sort_title) AS grn,
+                  COUNT(*) OVER (PARTITION BY b.gid) AS gcount
+           FROM base b LEFT JOIN group_members gm ON gm.group_id = b.gid AND gm.item_id = b.id)"
+    );
     let total: i64 = conn.query_row(
-        &format!("SELECT count(*) FROM items i {where_sql}"),
+        &format!("{ranked} SELECT count(*) FROM ranked WHERE gid IS NULL OR grn = 1"),
         params_from_iter(args.iter()),
         |r| r.get(0),
     )?;
     let limit = query.limit.clamp(1, 1000);
     let offset = query.offset.max(0);
+    let view_join = match query.group_id {
+        Some(g) => format!("LEFT JOIN group_members vm ON vm.group_id = {g} AND vm.item_id = i.id"),
+        None => String::new(),
+    };
     let sql = format!(
-        "SELECT i.id, i.kind, i.title,
+        "{ranked}
+         SELECT i.id, i.kind, i.title,
                 COALESCE((SELECT group_concat(p.name, ', ') FROM item_people ip
                           JOIN people p ON p.id = ip.person_id
                           WHERE ip.item_id = i.id AND ip.role = 'author'), '') AS authors,
@@ -493,11 +562,14 @@ pub fn list_items(state: State<'_, AppState>, query: ListQuery) -> Result<Page> 
                 (SELECT count(*) FROM item_files WHERE item_id = i.id) AS tracks,
                 (SELECT COALESCE(sum(ff.size), 0) FROM item_files x JOIN files ff ON ff.id = x.file_id
                  WHERE x.item_id = i.id) AS size,
-                f.thumbnail_path, i.series, i.series_index, i.added_at, i.rating
-         FROM items i
+                f.thumbnail_path, i.series, i.series_index, i.added_at, i.rating,
+                i.gid, gg.name, gg.type, CASE WHEN i.gid IS NULL THEN NULL ELSE i.gcount END
+         FROM ranked i
+         LEFT JOIN groups gg ON gg.id = i.gid
          LEFT JOIN files f ON f.id = (SELECT file_id FROM item_files WHERE item_id = i.id
                                       ORDER BY track_no LIMIT 1)
-         {where_sql}
+         {view_join}
+         WHERE i.gid IS NULL OR i.grn = 1
          ORDER BY {order}
          LIMIT {limit} OFFSET {offset}"
     );
@@ -523,6 +595,10 @@ pub fn list_items(state: State<'_, AppState>, query: ListQuery) -> Result<Page> 
                 size: r.get(13)?,
                 added_at: r.get(17)?,
                 rating: r.get(18)?,
+                group_id: r.get(19)?,
+                group_name: r.get(20)?,
+                group_type: r.get(21)?,
+                group_count: r.get(22)?,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -829,6 +905,24 @@ mod filter_tests {
         let w = if wheres.is_empty() { "1".into() } else { wheres.join(" AND ") };
         let mut stmt = conn.prepare(&format!("SELECT i.id FROM items i WHERE {w} ORDER BY i.id")).unwrap();
         stmt.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect()
+    }
+
+    #[test]
+    fn groups_stack_into_one_tile() {
+        let c = library();
+        let g = crate::groups::create(&c, "series", "Mixed", &[3, 1]).unwrap();
+        let q = |stack: bool, group: Option<i64>| {
+            let p = list_page(&c, &ListQuery { sort: "title".into(), view: "all".into(), limit: 50, stack, group_id: group, ..Default::default() }).unwrap();
+            (p.total, p.items.iter().map(|i| (i.id, i.group_id, i.group_count)).collect::<Vec<_>>())
+        };
+        assert_eq!(q(false, None).0, 3);
+        let (total, rows) = q(true, None);
+        assert_eq!(total, 2);
+        // Book 3 was added first, so it is number 1 and fronts the tile.
+        assert!(rows.contains(&(3, Some(g), Some(2))));
+        assert!(rows.contains(&(2, None, None)));
+        let (_, members) = q(true, Some(g));
+        assert_eq!(members.iter().map(|r| r.0).collect::<Vec<_>>(), vec![3, 1]);
     }
 
     #[test]

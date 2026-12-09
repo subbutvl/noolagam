@@ -25,6 +25,8 @@ import { LibraryGrid } from "./components/LibraryGrid";
 import { DetailPanel } from "./components/DetailPanel";
 import { SettingsView } from "./components/SettingsView";
 import { Player } from "./components/Player";
+import { GroupView } from "./components/GroupView";
+import { SuggestionsView } from "./components/SuggestionsView";
 import { openAudiobook } from "./lib/player";
 // Readers load on first use, so the library opens fast and light.
 const ReaderView = lazy(() => import("./components/reader/ReaderView").then((m) => ({ default: m.ReaderView })));
@@ -36,11 +38,26 @@ const VIEW_TITLES: Record<string, string> = {
   comic: "Comics",
   audiobook: "Audiobooks",
   missing: "Missing",
+  series: "Series",
+  magazines: "Magazine groups",
 };
 
 export default function App() {
   const [appearance, setAppearance] = useAppearance();
   const [screen, setScreen] = useState<Screen>({ kind: "library", view: "all" });
+  // Where to go back to from a group.
+  const [prevScreen, setPrevScreen] = useState<Screen>({ kind: "library", view: "all" });
+  const [stack, setStack] = useState(() => localStorage.getItem("stackGroups") !== "0");
+  const openGroup = useCallback(
+    (id: number, name: string) => {
+      setScreen((cur) => {
+        if (cur.kind !== "group") setPrevScreen(cur);
+        return { kind: "group", id, name };
+      });
+      setSelectedId(null);
+    },
+    [],
+  );
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>("title");
@@ -73,6 +90,16 @@ export default function App() {
   const loadSummary = useCallback(() => {
     api.summary().then(setSummary).catch((e) => setError(String(e)));
   }, []);
+
+  // Group edits change sidebar counts and stacked tiles.
+  useEffect(() => {
+    const f = () => {
+      loadSummary();
+      setRefreshKey((k) => k + 1);
+    };
+    window.addEventListener("groups-changed", f);
+    return () => window.removeEventListener("groups-changed", f);
+  }, [loadSummary]);
 
   // Debounce typing so search runs at most every 120 ms.
   useEffect(() => {
@@ -155,7 +182,11 @@ export default function App() {
           ? `#${screen.category.name}`
           : screen.category.name
         : VIEW_TITLES[screen.view]
-      : "";
+      : screen.kind === "group"
+        ? screen.name
+        : screen.kind === "suggestions"
+          ? "Group suggestions"
+          : "";
   const onTotal = useCallback((n: number) => setTotal(n), []);
   const noRoots = summary !== null && summary.roots.length === 0;
 
@@ -201,7 +232,36 @@ export default function App() {
         )}
 
         <div className="content">
-          {screen.kind === "settings" ? (
+          {screen.kind === "group" || screen.kind === "suggestions" ? (
+            <>
+              <section className="library" aria-label={viewTitle}>
+                <div className="library-head">
+                  {screen.kind === "group" && (
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setScreen(prevScreen)}>
+                      ← Back
+                    </button>
+                  )}
+                  <h1 lang={/[஀-௿]/.test(viewTitle) ? "ta" : undefined}>{viewTitle}</h1>
+                </div>
+                {screen.kind === "group" ? (
+                  <GroupView
+                    groupId={screen.id}
+                    dataDir={summary?.dataDir}
+                    selectedId={selectedId}
+                    onSelect={setSelectedId}
+                    onOpen={openItem}
+                    onGone={() => setScreen(prevScreen)}
+                    onRenamed={(name) => setScreen({ ...screen, name })}
+                  />
+                ) : (
+                  <SuggestionsView dataDir={summary?.dataDir} onOpenGroup={openGroup} />
+                )}
+              </section>
+              {selectedId !== null && (
+                <DetailPanel itemId={selectedId} dataDir={summary?.dataDir} refreshKey={refreshKey} onClose={() => setSelectedId(null)} onOpen={openItem} onOpenGroup={openGroup} />
+              )}
+            </>
+          ) : screen.kind === "settings" ? (
             <SettingsView
               summary={summary}
               appearance={appearance}
@@ -237,6 +297,19 @@ export default function App() {
                       Clear filters
                     </button>
                   )}
+                  {!["series", "magazines", "reading"].includes(screen.view) && (
+                    <label className="stack-toggle">
+                      <input
+                        type="checkbox"
+                        checked={stack}
+                        onChange={(e) => {
+                          setStack(e.target.checked);
+                          localStorage.setItem("stackGroups", e.target.checked ? "1" : "0");
+                        }}
+                      />
+                      Stack series
+                    </label>
+                  )}
                 </div>
                 <LibraryGrid
                   search={search}
@@ -252,9 +325,13 @@ export default function App() {
                   onSelect={setSelectedId}
                   onOpen={openItem}
                   onTotal={onTotal}
+                  stack={stack}
+                  onOpenGroup={openGroup}
                 />
               </section>
-              {selectedId !== null && <DetailPanel itemId={selectedId} dataDir={summary?.dataDir} refreshKey={refreshKey} onClose={() => setSelectedId(null)} onOpen={openItem} />}
+              {selectedId !== null && (
+                <DetailPanel itemId={selectedId} dataDir={summary?.dataDir} refreshKey={refreshKey} onClose={() => setSelectedId(null)} onOpen={openItem} onOpenGroup={openGroup} />
+              )}
             </>
           )}
         </div>

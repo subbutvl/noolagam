@@ -4,8 +4,11 @@ import { api, coverUrl, formatBytes, formatDuration, seriesLabel, type ItemDetai
 import { BADGE_LABEL, Cover, isTamil } from "./Cover";
 import { colorHex, notesApi, notesAsMarkdown, type Note } from "../lib/notes";
 import { formatTime } from "../lib/player";
+import { groupsApi, groupsChanged, typeLabel, type GroupSummary, type GroupType, type ItemGroup } from "../lib/groups";
 
-type Props = { itemId: number; dataDir: string | undefined; refreshKey: number; onClose: () => void; onOpen: (id: number, kind: string, at?: string) => void };
+type Props = { itemId: number; dataDir: string | undefined; refreshKey: number; onClose: () => void; onOpen: (id: number, kind: string, at?: string) => void;
+  onOpenGroup?: (id: number, name: string) => void;
+};
 
 const BADGE_HELP: Record<string, string> = {
   drm: "This book is copy-protected (DRM). Noolagam lists it but can't open it.",
@@ -14,7 +17,9 @@ const BADGE_HELP: Record<string, string> = {
   error: "This file couldn't be read. See the error below.",
 };
 
-export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen }: Props) {
+export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen, onOpenGroup }: Props) {
+  const [groups, setGroups] = useState<ItemGroup[]>([]);
+  const [adding, setAdding] = useState(false);
   const [item, setItem] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
@@ -32,10 +37,15 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen }: Pr
       .then((n) => alive && setNotes(n))
       .catch(() => {});
     setCopied(false);
+    setAdding(false);
+    const loadGroups = () => groupsApi.forItem(itemId).then((g) => alive && setGroups(g)).catch(() => {});
+    loadGroups();
+    window.addEventListener("groups-changed", loadGroups);
     const reload = () => notesApi.list(itemId).then((n) => alive && setNotes(n)).catch(() => {});
     window.addEventListener("notes-changed", reload);
     return () => {
       window.removeEventListener("notes-changed", reload);
+      window.removeEventListener("groups-changed", loadGroups);
       alive = false;
     };
   }, [itemId, refreshKey]);
@@ -85,6 +95,16 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen }: Pr
         {item.narrators.length > 0 && <div className="authors">Narrated by {item.narrators.join(", ")}</div>}
       </div>
       {series && <div className="series">Series: {series}</div>}
+      {groups.length > 0 && (
+        <div className="chips" aria-label="Groups">
+          {groups.map((g) => (
+            <button key={g.id} type="button" className="chip chip-btn" onClick={() => onOpenGroup?.(g.id, g.name)} title={`Open ${typeLabel(g.type).toLowerCase()}`}>
+              ▤ {g.name}
+              {g.status === "suggested" ? " (suggested)" : ""}
+            </button>
+          ))}
+        </div>
+      )}
       {(item.categories.length > 0 || item.tags.length > 0) && (
         <div className="chips">
           {item.categories.map((c) => (
@@ -153,6 +173,9 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen }: Pr
             {item.readStatus === "reading" ? "Continue reading" : "Read"}
           </button>
         )}
+        <button type="button" className="btn" onClick={() => setAdding((a) => !a)} aria-expanded={adding}>
+          Add to group
+        </button>
         <button type="button" className="btn" onClick={reveal} disabled={!first}>
           Show in Explorer
         </button>
@@ -160,6 +183,7 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen }: Pr
           Search on Google
         </button>
       </div>
+      {adding && <AddToGroup itemId={item.id} suggestedName={item.series ?? ""} onDone={() => setAdding(false)} onError={(e) => setError(e)} />}
       {notes.length > 0 && (
         <section className="detail-notes" aria-label="Notes and bookmarks">
           <div className="detail-notes-head">
@@ -196,5 +220,58 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen }: Pr
       )}
       <p className="note">Double-click a book in the library to open it. Audiobooks keep playing while you browse.</p>
     </aside>
+  );
+}
+
+function AddToGroup({ itemId, suggestedName, onDone, onError }: { itemId: number; suggestedName: string; onDone: () => void; onError: (e: string) => void }) {
+  const [list, setList] = useState<GroupSummary[]>([]);
+  const [choice, setChoice] = useState("");
+  const [name, setName] = useState(suggestedName);
+  const [type, setType] = useState<GroupType>("series");
+  useEffect(() => {
+    groupsApi
+      .list("accepted")
+      .then(setList)
+      .catch(() => {});
+  }, []);
+  const done = () => {
+    groupsChanged();
+    onDone();
+  };
+  return (
+    <form
+      className="add-group"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const p = choice === "new" || !choice ? groupsApi.create(type, name, [itemId]) : groupsApi.add(Number(choice), [itemId]);
+        p.then(done).catch((err) => onError(String(err)));
+      }}
+    >
+      <select className="select" value={choice} onChange={(e) => setChoice(e.target.value)} aria-label="Group">
+        <option value="">New group…</option>
+        {list.map((g) => (
+          <option key={g.id} value={g.id}>
+            {g.name} ({typeLabel(g.type)}, {g.count})
+          </option>
+        ))}
+      </select>
+      {!choice && (
+        <>
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Group name" aria-label="New group name" required />
+          <select className="select" value={type} onChange={(e) => setType(e.target.value as GroupType)} aria-label="Group type">
+            <option value="series">Series</option>
+            <option value="magazine">Magazine</option>
+          </select>
+        </>
+      )}
+      <div className="add-group-actions">
+        <button type="submit" className="btn btn-primary btn-sm">
+          {choice ? "Add" : "Create group"}
+        </button>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onDone}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }
