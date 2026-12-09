@@ -92,7 +92,7 @@ a { color: inherit; text-decoration: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ---------- Layout ---------- */
-.app { display: flex; height: 100%; }
+.app { display: flex; height: 100%; position: relative; }
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .content { flex: 1; min-height: 0; display: flex; position: relative; }
 
@@ -339,3 +339,44 @@ button.list-row[aria-selected="true"] { background: var(--accentTint); }
 .comic-scroll.fit-width .comic-pages { width: 100%; }
 .comic-scroll.fit-width img { width: 100%; height: auto; }
 .comic-scroll.fit-width.spread img { width: 50%; }
+
+/* ---------- Audiobook player ---------- */
+.player-bar {
+  flex: none; display: flex; align-items: center; gap: 14px; padding: 8px 16px; position: relative; z-index: 6;
+  border-top: 1px solid var(--line); background: var(--surface);
+}
+.player-book { display: flex; align-items: center; gap: 10px; min-width: 0; width: 240px; flex: none; border: 0; background: none; padding: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.player-thumb { width: 40px; height: 40px; border-radius: 6px; flex: none; background: var(--accentTint) center / cover no-repeat; }
+.player-text { display: flex; flex-direction: column; min-width: 0; }
+.player-title { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-controls { display: flex; align-items: center; gap: 4px; }
+.pbtn {
+  font: inherit; font-size: 12px; font-weight: 600; color: var(--ink); background: transparent; border: 0;
+  min-width: 34px; height: 34px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.pbtn:hover { background: var(--chip); }
+.pbtn:disabled { opacity: 0.5; }
+.pplay { background: var(--accentText); color: #fff; }
+.pplay:hover { background: var(--accentText); filter: brightness(1.1); }
+.pplay.big { width: 56px; height: 56px; }
+.player-progress { flex: 1; min-width: 120px; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.player-progress input { flex: 1; accent-color: var(--accentText); }
+.select.speed { width: 76px; }
+
+.player-panel {
+  position: absolute; left: 240px; right: 0; bottom: 57px; top: 0; z-index: 5; display: flex; gap: 0;
+  background: var(--bg); border-top: 1px solid var(--line);
+}
+.player-main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; }
+.player-cover { width: 220px; height: 220px; border-radius: 12px; background: var(--accentTint) center / cover no-repeat; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); margin-bottom: 8px; }
+.player-main h2 { margin: 0; font-size: 20px; }
+.player-main .muted { color: var(--muted); font-size: 13px; }
+.player-chapter { font-size: 13px; color: var(--accentText); font-weight: 600; margin-top: 4px; }
+.player-big-controls { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
+.player-options { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: center; }
+.chapters { list-style: none; margin: 0; padding: 16px 8px; width: 320px; overflow-y: auto; border-left: 1px solid var(--line); background: var(--surface); }
+.chapters button { width: 100%; display: flex; gap: 10px; justify-content: space-between; border: 0; background: none; font: inherit; font-size: 13px; color: inherit; padding: 8px 10px; border-radius: 6px; text-align: left; cursor: pointer; }
+.chapters button:hover { background: var(--chip); }
+.chapters button[aria-current="true"] { background: var(--accentTint); color: var(--accentInk); font-weight: 600; }
+.ch-time { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }

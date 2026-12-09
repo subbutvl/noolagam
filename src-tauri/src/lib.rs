@@ -1,6 +1,7 @@
 //! Noolagam core: library roots, scanning and the SQLite database.
 
 mod catalog;
+mod chapters;
 mod commands;
 mod db;
 mod drives;
@@ -10,6 +11,7 @@ mod metadata;
 mod names;
 mod reader;
 mod scanner;
+mod tray;
 mod volume;
 
 use std::sync::{Arc, Mutex};
@@ -23,11 +25,7 @@ pub fn run() {
     tauri::Builder::default()
         // Second launch focuses the first window instead of opening another.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
+            tray::show_main(app);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -36,6 +34,8 @@ pub fn run() {
             let app = ctx.app_handle().clone();
             std::thread::spawn(move || responder.respond(reader::handle(&app, &request)));
         })
+        .manage(tray::TrayState::default())
+        .on_window_event(tray::on_window_event)
         .setup(|app| {
             // Database and covers live in the app data folder, never in book folders.
             let data_dir = app.path().app_data_dir()?;
@@ -46,6 +46,7 @@ pub fn run() {
             let scan = Arc::new(scanner::ScanControl::default());
             drives::watch(app.handle().clone(), scan.clone(), db_path.clone(), data_dir.clone());
             app.manage(AppState { db: Mutex::new(conn), db_path, data_dir, scan, comics: Default::default() });
+            tray::setup(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -68,6 +69,9 @@ pub fn run() {
             commands::remove_folder_rule,
             reader::open_book,
             reader::close_book,
+            reader::open_audiobook,
+            tray::set_now_playing,
+            tray::show_window,
             reader::save_position,
             reader::log_session,
             reader::get_reader_settings,

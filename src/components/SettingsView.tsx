@@ -34,13 +34,20 @@ export function SettingsView({ summary, appearance, onAppearance, onChanged, sca
   const [ruleCategory, setRuleCategory] = useState("");
   const [ruleNote, setRuleNote] = useState<string | null>(null);
   const [scanOnPlugin, setScanOnPlugin] = useState(true);
+  const [closeAction, setCloseAction] = useState("auto");
 
   const loadExcludes = () => api.listExcludes().then(setExcludes).catch(() => {});
   const loadRules = () => api.listFolderRules().then(setRules).catch(() => {});
   useEffect(() => {
     loadExcludes();
     loadRules();
-    api.getSettings().then((s) => setScanOnPlugin(s.scan_on_plugin !== "0")).catch(() => {});
+    api
+      .getSettings()
+      .then((s) => {
+        setScanOnPlugin(s.scan_on_plugin !== "0");
+        setCloseAction(s.close_action ?? "auto");
+      })
+      .catch(() => {});
   }, []);
 
   const addRule = async () => {
@@ -186,6 +193,24 @@ export function SettingsView({ summary, appearance, onAppearance, onChanged, sca
             <span className="path">Only new, changed and moved files are read, so this is quick.</span>
           </span>
         </label>
+      </section>
+
+      <section className="card" aria-labelledby="s-close">
+        <h2 id="s-close">Close button</h2>
+        <p>Noolagam can stay in the system tray so an audiobook keeps playing. Click the tray icon to bring it back.</p>
+        <select
+          className="select"
+          value={closeAction}
+          aria-label="What the close button does"
+          onChange={(e) => {
+            setCloseAction(e.target.value);
+            api.setSetting("close_action", e.target.value).catch((err) => setError(String(err)));
+          }}
+        >
+          <option value="auto">Keep running in the tray while audio plays, otherwise quit</option>
+          <option value="tray">Always keep running in the tray</option>
+          <option value="quit">Always quit</option>
+        </select>
       </section>
 
       <section className="card" aria-labelledby="s-excl">

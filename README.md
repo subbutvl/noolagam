@@ -33,7 +33,9 @@ utilities for heavy one-off jobs such as cover thumbnails.
 | **Phase 2:** EPUB and AZW3 reader (foliate-js) with fonts, size, spacing, margins, themes, one or two pages | Done |
 | PDF viewer (pdf.js, byte-range loading), comic viewer for CBZ and CBR | Done |
 | Last position, reader settings (global or per book), reading session log | Done |
-| Audiobook player, tray, media keys, notes and highlights | Next |
+| Audiobook player: M4B chapters, skip, 0.75–2× speed, sleep timer, resume | Done |
+| Tray icon, close-to-tray, Windows media keys and media flyout | Done |
+| Notes and highlights | Next |
 | Readers, groups, duplicates, linking, backup | Later phases |
 
 ## Requirements (Windows)

@@ -25,6 +25,7 @@ use crate::error::{Error, Result};
 use crate::names;
 use crate::scanner;
 
+const MAX_SLICE: u64 = 4 * 1024 * 1024;
 const IMAGE_EXT: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "avif"];
 
 fn now() -> i64 {
@@ -53,6 +54,8 @@ fn mime(format: &str) -> &'static str {
         "pdf" => "application/pdf",
         "epub" => "application/epub+zip",
         "azw3" | "mobi" => "application/x-mobipocket-ebook",
+        "mp3" => "audio/mpeg",
+        "m4a" | "m4b" => "audio/mp4",
         "jpg" | "jpeg" => "image/jpeg",
         "png" => "image/png",
         "gif" => "image/gif",
@@ -121,6 +124,9 @@ fn serve_file(state: &AppState, file_id: i64, range: Option<&str>) -> Result<Res
         f.read_to_end(&mut body)?;
         return Ok(respond(StatusCode::OK, mime(&format), body));
     };
+    // Audio players ask for "bytes=0-"; answer in slices so a 500 MB M4B is
+    // never read whole. Clients ask again for the rest.
+    let end = end.min(start + MAX_SLICE - 1);
     f.seek(SeekFrom::Start(start))?;
     let mut body = vec![0; (end - start + 1) as usize];
     f.read_exact(&mut body)?;
@@ -316,6 +322,120 @@ pub async fn open_book(app: tauri::AppHandle, item_id: i64) -> Result<OpenBook> 
     .map_err(|e| Error::Msg(e.to_string()))?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Track {
+    pub file_id: i64,
+    pub name: String,
+    /// Seconds.
+    pub duration: f64,
+    /// Seconds from the start of the book.
+    pub offset: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookChapter {
+    pub title: String,
+    /// Seconds from the start of the book.
+    pub start: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Audiobook {
+    pub item_id: i64,
+    pub title: String,
+    pub authors: String,
+    pub narrators: String,
+    pub cover: Option<String>,
+    pub tracks: Vec<Track>,
+    pub chapters: Vec<BookChapter>,
+    pub total: f64,
+    /// Seconds from the start of the book, as text ("1234.5").
+    pub locator: Option<String>,
+}
+
+/// Tracks, lengths and chapters of an audiobook. Track lengths are read once
+/// and kept; chapters come from M4B marks, or one per track for folders.
+#[tauri::command]
+pub async fn open_audiobook(app: tauri::AppHandle, item_id: i64) -> Result<Audiobook> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let people = |role: &str| -> Result<String> {
+            Ok(state.conn().query_row(
+                "SELECT COALESCE(group_concat(p.name, ', '), '') FROM item_people ip JOIN people p ON p.id = ip.person_id
+                 WHERE ip.item_id = ?1 AND ip.role = ?2",
+                params![item_id, role],
+                |r| r.get(0),
+            )?)
+        };
+        // One statement per lock: a guard held across a second conn() call deadlocks.
+        let title: String = state.conn().query_row("SELECT title FROM items WHERE id = ?1", [item_id], |r| r.get(0))?;
+        let authors = people("author")?;
+        let narrators = people("narrator")?;
+        let rows: Vec<(i64, String, Option<i64>, Option<String>)> = {
+            let conn = state.conn();
+            let mut stmt = conn.prepare(
+                "SELECT f.id, f.rel_path, f.duration_ms, f.thumbnail_path FROM item_files x JOIN files f ON f.id = x.file_id
+                 WHERE x.item_id = ?1 AND f.status <> 'missing' ORDER BY x.track_no",
+            )?;
+            let v = stmt.query_map([item_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<std::result::Result<Vec<_>, _>>()?;
+            v
+        };
+        if rows.is_empty() {
+            return Err(Error::Msg("The audio files for this book are missing.".into()));
+        }
+        let mut tracks = Vec::new();
+        let mut chapters = Vec::new();
+        let mut offset = 0.0;
+        let single = rows.len() == 1;
+        for (file_id, rel, dur, _) in &rows {
+            let (path, _) = file_path(&state.conn(), *file_id)?;
+            let ms = match dur {
+                Some(ms) => *ms,
+                None => {
+                    use lofty::file::AudioFile;
+                    let ms = lofty::read_from_path(&path)
+                        .map(|t| t.properties().duration().as_millis() as i64)
+                        .unwrap_or(0);
+                    state.conn().execute("UPDATE files SET duration_ms = ?1 WHERE id = ?2", params![ms, file_id])?;
+                    ms
+                }
+            };
+            let name = Path::new(rel).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let marks = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("m4b") || e.eq_ignore_ascii_case("m4a")) {
+                crate::chapters::read(&path)
+            } else {
+                Vec::new()
+            };
+            if marks.len() > 1 {
+                chapters.extend(marks.into_iter().enumerate().map(|(i, c)| BookChapter {
+                    title: if c.title.is_empty() { format!("Chapter {}", i + 1) } else { c.title },
+                    start: offset + c.start,
+                }));
+            } else if !single {
+                chapters.push(BookChapter { title: name.clone(), start: offset });
+            }
+            let duration = ms as f64 / 1000.0;
+            tracks.push(Track { file_id: *file_id, name, duration, offset });
+            offset += duration;
+        }
+        let conn = state.conn();
+        let locator: Option<String> =
+            conn.query_row("SELECT locator FROM positions WHERE item_id = ?1", [item_id], |r| r.get(0)).optional()?;
+        conn.execute(
+            "UPDATE items SET last_opened_at = ?2,
+                    read_status = CASE WHEN read_status = 'unread' THEN 'reading' ELSE read_status END
+             WHERE id = ?1",
+            params![item_id, now()],
+        )?;
+        Ok(Audiobook { item_id, title, authors, narrators, cover: rows[0].3.clone(), tracks, chapters, total: offset, locator })
+    })
+    .await
+    .map_err(|e| Error::Msg(e.to_string()))?
+}
+
 /// Save where Subbu is. Reaching the very end marks the book finished.
 #[tauri::command]
 pub fn save_position(state: State<'_, AppState>, item_id: i64, locator: String, percent: Option<f64>) -> Result<()> {
@@ -447,6 +567,7 @@ mod tests {
         assert_eq!(parse_range("bytes=1000-", 1000), None);
         assert_eq!(parse_range("items=0-1", 1000), None);
         assert_eq!(parse_range("bytes=0-0", 0), None);
+        assert_eq!(parse_range("bytes=0-", 10), Some((0, 9)));
     }
 
     #[test]
