@@ -5,6 +5,7 @@ import { BADGE_LABEL, Cover, isTamil } from "./Cover";
 import { Adaptations } from "./Adaptations";
 import { LinksSection } from "./LinksSection";
 import { EditDetails } from "./EditDetails";
+import { LocateFile } from "./MissingTools";
 import { invoke } from "@tauri-apps/api/core";
 import { colorHex, notesApi, notesAsMarkdown, type Note } from "../lib/notes";
 import { formatTime } from "../lib/player";
@@ -61,6 +62,7 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen, onOp
   if (!item || item.id !== itemId) return <aside className="detail" aria-busy="true" />;
 
   const first = item.files[0];
+  const missingFile = item.files.find((f) => f.status === "missing");
   const size = item.files.reduce((n, f) => n + f.size, 0);
   const authors = item.authors.join(", ");
   const badges = item.badges.split(",").filter(Boolean);
@@ -220,6 +222,7 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen, onOp
         <button type="button" className="btn" onClick={() => setEditing(true)}>
           Edit details
         </button>
+        {missingFile && <LocateFile fileId={missingFile.id} format={missingFile.format} onDone={() => setReloadKey((k) => k + 1)} />}
       </div>
       {editing && (
         <EditDetails

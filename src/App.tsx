@@ -31,6 +31,7 @@ import { DuplicatesView } from "./components/DuplicatesView";
 import { openAudiobook } from "./lib/player";
 import { linksApi, type Link, type ListenWith } from "./lib/links";
 import { ReportsView } from "./components/ReportsView";
+import { PurgeMissing } from "./components/MissingTools";
 // Readers load on first use, so the library opens fast and light.
 const ReaderView = lazy(() => import("./components/reader/ReaderView").then((m) => ({ default: m.ReaderView })));
 
@@ -377,6 +378,14 @@ export default function App() {
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFilters(NO_FILTERS)}>
                       Clear filters
                     </button>
+                  )}
+                  {screen.view === "missing" && total > 0 && (
+                    <PurgeMissing
+                      onDone={() => {
+                        setSelectedId(null);
+                        setRefreshKey((k) => k + 1);
+                      }}
+                    />
                   )}
                   {!["series", "magazines", "reading"].includes(screen.view) && (
                     <label className="stack-toggle">

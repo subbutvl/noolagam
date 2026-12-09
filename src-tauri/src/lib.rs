@@ -12,6 +12,7 @@ mod extract;
 mod backup;
 mod edit;
 mod groups;
+mod missing;
 mod reports;
 mod links;
 mod metadata;
@@ -91,6 +92,9 @@ pub fn run() {
             edit::save_item_edit,
             edit::get_edited_fields,
             edit::revert_item_edits,
+            missing::missing_info,
+            missing::purge_missing,
+            missing::locate_file,
             links::links_for_item,
             links::link_items,
             links::unlink_items,
