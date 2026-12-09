@@ -17,6 +17,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0007_duplicates.sql"),
     include_str!("../migrations/0008_adaptations.sql"),
     include_str!("../migrations/0009_links.sql"),
+    include_str!("../migrations/0010_reports.sql"),
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;

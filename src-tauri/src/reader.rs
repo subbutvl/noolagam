@@ -466,10 +466,16 @@ pub fn log_session(
         return Ok(()); // opened by mistake
     }
     let kind = if kind == "listen" { "listen" } else { "read" };
+    // PDFs and comics use page:N locators, which give the pages covered.
+    let page = |l: &Option<String>| l.as_deref().and_then(|s| s.strip_prefix("page:")).and_then(|n| n.parse::<i64>().ok());
+    let pages = match (kind, page(&from_locator), page(&to_locator)) {
+        ("read", Some(a), Some(b)) => Some((b - a).abs()),
+        _ => None,
+    };
     state.conn().execute(
-        "INSERT INTO sessions (item_id, started_at, seconds, from_locator, to_locator, kind)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![item_id, started_at, seconds, from_locator, to_locator, kind],
+        "INSERT INTO sessions (item_id, started_at, seconds, from_locator, to_locator, kind, pages)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![item_id, started_at, seconds, from_locator, to_locator, kind, pages],
     )?;
     Ok(())
 }

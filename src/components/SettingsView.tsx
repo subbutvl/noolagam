@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
+import { ask, open } from "@tauri-apps/plugin-dialog";
+import { invoke } from "@tauri-apps/api/core";
 import { api, nf, type FolderRule, type Summary } from "../lib/api";
 import type { Appearance } from "../lib/appearance";
 import { BackupSection } from "./BackupSection";
@@ -27,6 +28,7 @@ function Seg<T extends string>({ value, options, onChange, label }: { value: T; 
 
 export function SettingsView({ summary, appearance, onAppearance, onChanged, scanning, onScan }: Props) {
   const [error, setError] = useState<string | null>(null);
+  const [historyNote, setHistoryNote] = useState<string | null>(null);
   const [excludes, setExcludes] = useState<[number, number | null, string][]>([]);
   const [pattern, setPattern] = useState("");
 
@@ -267,6 +269,32 @@ export function SettingsView({ summary, appearance, onAppearance, onChanged, sca
             onChange={(density) => onAppearance({ density })}
             options={[["comfortable", "Comfortable"], ["compact", "Compact"]]}
           />
+        </div>
+      </section>
+
+      <section className="card" aria-labelledby="s-history">
+        <h2 id="s-history">Reading history</h2>
+        <p className="muted-text">Reports are made from the reading and listening sessions logged on this computer. Clearing them empties the reports; books, ratings and bookmarks stay.</p>
+        <div className="row">
+          <button
+            type="button"
+            className="btn btn-danger"
+            onClick={async () => {
+              const yes = await ask("Clear all reading and listening history? Reports start again from zero. This can't be undone, except by restoring a backup.", {
+                title: "Clear reading history",
+                kind: "warning",
+                okLabel: "Clear history",
+                cancelLabel: "Cancel",
+              });
+              if (!yes) return;
+              invoke<number>("clear_sessions")
+                .then((n) => setHistoryNote(`Cleared ${n} sessions.`))
+                .catch((e) => setError(String(e)));
+            }}
+          >
+            Clear history
+          </button>
+          {historyNote && <span role="status">{historyNote}</span>}
         </div>
       </section>
 
