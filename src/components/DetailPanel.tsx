@@ -4,6 +4,7 @@ import { api, coverUrl, formatBytes, formatDuration, seriesLabel, type ItemDetai
 import { BADGE_LABEL, Cover, isTamil } from "./Cover";
 import { Adaptations } from "./Adaptations";
 import { LinksSection } from "./LinksSection";
+import { EditDetails } from "./EditDetails";
 import { invoke } from "@tauri-apps/api/core";
 import { colorHex, notesApi, notesAsMarkdown, type Note } from "../lib/notes";
 import { formatTime } from "../lib/player";
@@ -27,6 +28,8 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen, onOp
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const [copied, setCopied] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -41,6 +44,7 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen, onOp
       .catch(() => {});
     setCopied(false);
     setAdding(false);
+    setEditing(false);
     const loadGroups = () => groupsApi.forItem(itemId).then((g) => alive && setGroups(g)).catch(() => {});
     loadGroups();
     window.addEventListener("groups-changed", loadGroups);
@@ -51,7 +55,7 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen, onOp
       window.removeEventListener("groups-changed", loadGroups);
       alive = false;
     };
-  }, [itemId, refreshKey]);
+  }, [itemId, refreshKey, reloadKey]);
 
   if (error) return <aside className="detail"><p className="error-text">{error}</p></aside>;
   if (!item || item.id !== itemId) return <aside className="detail" aria-busy="true" />;
@@ -213,7 +217,20 @@ export function DetailPanel({ itemId, dataDir, refreshKey, onClose, onOpen, onOp
         <button type="button" className="btn" onClick={google}>
           Search on Google
         </button>
+        <button type="button" className="btn" onClick={() => setEditing(true)}>
+          Edit details
+        </button>
       </div>
+      {editing && (
+        <EditDetails
+          item={item}
+          onClose={() => setEditing(false)}
+          onSaved={() => {
+            setEditing(false);
+            setReloadKey((k) => k + 1);
+          }}
+        />
+      )}
       {item.kind !== "comic" && (
         <LinksSection itemId={item.id} kind={item.kind} title={item.title} dataDir={dataDir} onListen={() => onOpen(item.id, item.kind)} onSolo={() => onOpen(item.id, item.kind, undefined, true)} />
       )}

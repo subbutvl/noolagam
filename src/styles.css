@@ -561,3 +561,14 @@ button.list-row[aria-selected="true"] { background: var(--accentTint); }
 .cal-day.l4 { background: var(--accent); }
 .cal-day.out { opacity: 0.35; }
 .cal-legend { display: flex; align-items: center; gap: 3px; margin-top: 6px; font-size: 12px; }
+
+/* ---------- Edit details ---------- */
+.edit-modal { width: min(640px, 94vw); max-height: 90vh; overflow-y: auto; }
+.edit-grid { display: grid; grid-template-columns: 1fr 110px 110px; gap: 10px; }
+.edit-grid .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; min-width: 0; border: 0; padding: 0; margin: 0; }
+.edit-grid .field > span, .edit-grid legend { color: var(--muted); font-size: 12px; padding: 0; }
+.edit-grid .field.wide { grid-column: 1 / -1; }
+.edit-grid textarea { resize: vertical; font: inherit; }
+.edit-cats .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip-check { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; cursor: pointer; }
+.input-sm { width: 180px; padding: 4px 8px; font-size: 12px; }
