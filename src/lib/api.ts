@@ -23,6 +23,7 @@ export type Summary = {
   magazines: number;
   suggestions: number;
   duplicates: number;
+  linked: number;
   roots: RootInfo[];
   categories: CategoryCount[];
   dataDir: string;
@@ -59,7 +60,7 @@ export const activeFilterCount = (f: Filters) =>
 
 export type FolderRule = { id: number; folderName: string; category: string };
 
-export type View = "all" | "ebook" | "comic" | "audiobook" | "reading" | "missing" | "series" | "magazines";
+export type View = "all" | "ebook" | "comic" | "audiobook" | "reading" | "missing" | "series" | "magazines" | "linked";
 export type Sort = "title" | "author" | "series" | "added" | "opened" | "size";
 
 export type ItemRow = {

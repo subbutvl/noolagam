@@ -11,6 +11,7 @@ const BADGES: [string, string][] = [
   ["error", "Error"],
   ["duplicate", "Duplicate"],
   ["adapted", "Adapted to screen"],
+  ["linked", "Has audio link"],
 ];
 const READ: [string, string][] = [
   ["unread", "Unread"],

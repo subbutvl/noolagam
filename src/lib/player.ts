@@ -122,14 +122,15 @@ export function seek(t: number) {
   set({ time: t });
 }
 
-export async function openAudiobook(itemId: number, startAt?: string) {
+/** expand: open the big player panel (not wanted inside Read and listen). */
+export async function openAudiobook(itemId: number, startAt?: string, expand = true) {
   if (state.book?.itemId === itemId) {
-    set({ expanded: true });
+    set({ expanded: expand });
     if (startAt != null) seek(Number(startAt) || 0);
     return;
   }
   stop();
-  set({ loading: true, error: null, expanded: true });
+  set({ loading: true, error: null, expanded: expand });
   try {
     const book = await invoke<Audiobook>("open_audiobook", { itemId });
     const start = Number(startAt ?? book.locator ?? 0) || 0;
@@ -171,6 +172,7 @@ export const setExpanded = (expanded: boolean) => set({ expanded });
 export function stop() {
   if (!state.book) return;
   audio.pause();
+  pauseListeners.forEach((l) => l());
   save();
   endSession();
   audio.removeAttribute("src");
@@ -196,8 +198,18 @@ audio.addEventListener("play", () => {
   set({ playing: true });
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
 });
+const pauseListeners = new Set<() => void>();
+/** Called on every pause (button, tray, media keys, sleep timer). */
+export function onPause(cb: () => void) {
+  pauseListeners.add(cb);
+  return () => {
+    pauseListeners.delete(cb);
+  };
+}
+
 audio.addEventListener("pause", () => {
   set({ playing: false });
+  pauseListeners.forEach((l) => l());
   save();
   endSession();
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
